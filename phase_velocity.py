@@ -222,8 +222,10 @@ def resolve_phase_unwrap(T, phi, U, dist, c_ref, phase_shift=np.pi/4,
         Group velocity (km/s).
     dist : float
         Inter-station distance (km).
-    c_ref : callable
+    c_ref : callable or object with .fallback attribute
         Reference c_ref(period) -> km/s, returns NaN outside its band.
+        If c_ref has a ``fallback`` attribute (a second callable), that
+        reference is tried for segments where the main one has no coverage.
     phase_shift : float
         Far-field phase term (rad), pi/4 for Rayleigh waves.
     n_search : int
@@ -274,6 +276,12 @@ def resolve_phase_unwrap(T, phi, U, dist, c_ref, phase_shift=np.pi/4,
     c_out = np.full(len(idx), np.nan)
     N_out = np.zeros(len(idx), dtype=int)
 
+    # Build list of references: main first, then fallback if available
+    refs_global = [cref]
+    fb = getattr(c_ref, 'fallback', None)
+    if fb is not None:
+        refs_global.append(np.array([float(fb(t)) for t in Ti]))
+
     for g in range(seg.max() + 1):
         ii = np.where(seg == g)[0]
 
@@ -285,16 +293,20 @@ def resolve_phase_unwrap(T, phi, U, dist, c_ref, phase_shift=np.pi/4,
             kr[j] = kr_raw[j] + 2.0 * np.pi * steps[j]
 
         # Choose one integer M for the whole segment
+        # Try main reference first; fallback only if main gave no answer
         best_M, best = None, np.inf
-        for M in range(-n_search, n_search + 1):
-            den = kr[ii] + 2.0 * np.pi * M
-            with np.errstate(divide='ignore', invalid='ignore'), \
-                 warnings.catch_warnings():
-                warnings.simplefilter('ignore', RuntimeWarning)
-                c = np.where(den > 0, w[ii] * dist / den, np.nan)
-                cost = np.nanmedian(np.abs(c - cref[ii]) / cref[ii])
-            if np.isfinite(cost) and cost < best:
-                best, best_M = cost, M
+        for ref_arr in refs_global:
+            if best_M is not None:
+                break  # main reference already decided
+            for M in range(-n_search, n_search + 1):
+                den = kr[ii] + 2.0 * np.pi * M
+                with np.errstate(divide='ignore', invalid='ignore'), \
+                     warnings.catch_warnings():
+                    warnings.simplefilter('ignore', RuntimeWarning)
+                    c = np.where(den > 0, w[ii] * dist / den, np.nan)
+                    cost = np.nanmedian(np.abs(c - ref_arr[ii]) / ref_arr[ii])
+                if np.isfinite(cost) and cost < best:
+                    best, best_M = cost, M
 
         if best_M is None:
             continue
