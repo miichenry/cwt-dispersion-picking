@@ -7,11 +7,13 @@ Usage:
 
 Reads a NoisePy stacked cross-correlation H5 file and:
 1. Computes CWT/FTAN images for all components and lag types
-2. Picks group velocity (argmax + topology)
+2. Picks group velocity (argmax + topology) with COI filtering
 3. Computes geometric-mean component products
 4. Measures phase velocity (Bensen et al. 2007) if enabled
-5. Writes group picks to CSV, phase picks to separate CSV
-6. Generates detailed diagnostic FTAN figures
+5. Runs the full QC pipeline (SNR, farfield, band-edge, c>U, dedupe, ridge)
+6. Exports aggregated medians (one value per CWT period)
+7. Writes raw picks to CSV, aggregated exports to separate files
+8. Generates detailed diagnostic FTAN figures
 """
 
 import sys
@@ -23,7 +25,8 @@ matplotlib.use('Agg')
 import config as cfg
 import cwt_dispersion as cwt
 from phase_velocity import (compute_cwt, phase_for_picks,
-                            hankel_correction, build_reference_curve)
+                            hankel_correction)
+from quality_control import quality_control, aggregate_per_period
 from plotting import plot_ftan_diagnostic, plot_pair_summary
 
 
@@ -59,8 +62,28 @@ def split_lags(tdata, dt, maxlag):
     return {'neg': neg, 'pos': pos, 'sym': sym}
 
 
+def load_reference():
+    """Load phase-velocity reference curve(s) from config."""
+    c_ref = None
+    if cfg.DO_PHASE and cfg.PHASE_REF_FILE and os.path.exists(cfg.PHASE_REF_FILE):
+        import pandas as pd
+        from scipy.interpolate import interp1d
+        ref_df = pd.read_csv(cfg.PHASE_REF_FILE)
+        c_ref = interp1d(ref_df['period'], ref_df['phase_velocity'],
+                         bounds_error=False, fill_value=np.nan)
+
+        # Attach fallback reference if configured
+        if cfg.PHASE_REF_FALLBACK and os.path.exists(cfg.PHASE_REF_FALLBACK):
+            fb_df = pd.read_csv(cfg.PHASE_REF_FALLBACK)
+            fb = interp1d(fb_df['period'], fb_df['phase_velocity'],
+                          bounds_error=False, fill_value=np.nan)
+            c_ref.fallback = fb
+
+    return c_ref
+
+
 def process_pair(sfile):
-    """Process one H5 file: FTAN, pick, phase, plot, write."""
+    """Process one H5 file: FTAN, pick, phase, QC, export, plot."""
 
     # Parse station pair name
     fname = os.path.basename(sfile)
@@ -74,9 +97,6 @@ def process_pair(sfile):
     if cfg.DO_PHASE:
         os.makedirs(cfg.OUTPUT_PHASE, exist_ok=True)
 
-    # Check if output already exists
-    dcfile = os.path.join(cfg.OUTPUT_DISP, spair + '_group_all.csv')
-
     # Read data
     meta, raw_data = read_h5(sfile, cfg.STACK_TYPE, cfg.COMPONENTS)
     dist = meta['dist']
@@ -87,13 +107,15 @@ def process_pair(sfile):
 
     print(f'Processing {spair}  dist={dist:.3f} km')
 
-    # Open CSV for group-velocity picks
+    # Open CSV for group-velocity picks (raw)
+    dcfile = os.path.join(cfg.OUTPUT_DISP, spair + '_group_all.csv')
     fout = open(dcfile, 'w')
     fout.write('inst_period,group_velocity,score,snr_nbG,snr_bb,'
                'ratio_d_lambda,azimuth,backazimuth,distance,'
                'lag,component,stack_method,pick_method\n')
 
-    # Phase picks file
+    # Phase picks file (raw)
+    fphase = None
     if cfg.DO_PHASE:
         phase_file = os.path.join(cfg.OUTPUT_PHASE, spair + '_phase.csv')
         fphase = open(phase_file, 'w')
@@ -102,23 +124,20 @@ def process_pair(sfile):
                      'azimuth,backazimuth,distance,'
                      'lag,component,stack_method,pick_method\n')
 
-    # Load phase-velocity reference if available
-    c_ref = None
-    if cfg.DO_PHASE and cfg.PHASE_REF_FILE and os.path.exists(cfg.PHASE_REF_FILE):
-        from scipy.interpolate import interp1d
-        import pandas as pd
-        ref_df = pd.read_csv(cfg.PHASE_REF_FILE)
-        c_ref = interp1d(ref_df['period'], ref_df['phase_velocity'],
-                         bounds_error=False, fill_value=np.nan)
+    c_ref = load_reference()
 
-    # Storage for FTAN images and picks (for products and figures)
-    CCFdata = {'ccf': {}, 'FTAN': {}}
+    # Storage for FTAN images and picks
+    CCFdata = {'ccf': {}, 'FTAN': {}, 'coi': {}}
     for lag in ['neg', 'pos', 'sym']:
         CCFdata['ccf'][lag] = {}
         CCFdata['FTAN'][lag] = {}
+        CCFdata['coi'][lag] = {}
 
-    summary_panels = []  # for the summary figure
+    summary_panels = []
     fig_count = 0
+
+    # Collect all picks for QC (per component/lag)
+    all_qc_tables = []
 
     # ── Process each component ──────────────────────────────────────────
     for comp in cfg.COMPONENTS:
@@ -126,26 +145,26 @@ def process_pair(sfile):
             print(f'  Skipping {comp} (not in H5)')
             continue
 
-        # Split into lags
         lags = split_lags(raw_data[comp], dt, maxlag)
         for lag_name, ccf_lag in lags.items():
             CCFdata['ccf'][lag_name][comp] = ccf_lag
 
-        # Process each lag
         for lag in cfg.LAG_TYPES:
             ccf_lag = CCFdata['ccf'][lag][comp]
 
-            # Compute FTAN image
+            # Compute FTAN image (with COI)
             try:
-                amp, per, vel = cwt.get_disp_image(
+                amp, per, vel, coi = cwt.get_disp_image(
                     ccf_lag, dist, dt,
                     Tmin=cfg.TMIN, dT=cfg.DT_PERIOD,
-                    vmin=cfg.VG_MIN, vmax=cfg.VG_MAX, dvel=cfg.DVEL)
+                    vmin=cfg.VG_MIN, vmax=cfg.VG_MAX, dvel=cfg.DVEL,
+                    vave=cfg.VAVE)
             except ValueError as e:
                 print(f'  FTAN failed for {comp}/{lag}: {e}')
                 continue
 
             CCFdata['FTAN'][lag][comp] = amp
+            CCFdata['coi'][lag][comp] = coi
 
             # Pick with both methods
             picks_by_method = {}
@@ -154,7 +173,7 @@ def process_pair(sfile):
                     nper, gv, score = cwt.extract_dispersion(
                         amp, per, vel, dist,
                         vmax=cfg.VG_MAX, maxgap=cfg.MAXGAP,
-                        minlambda=cfg.MINLAMBDA)
+                        minlambda=cfg.MINLAMBDA, min_seg=cfg.MIN_SEG)
                 elif pick_method == 'topology':
                     nper, gv, score = cwt.extract_curves_topology(
                         amp, per, vel, limit=cfg.TOPOLOGY_LIMIT)
@@ -169,14 +188,24 @@ def process_pair(sfile):
                     picks_by_method[pick_method] = (np.array([]), np.array([]))
                     continue
 
+                # COI filtering
+                nper, gv, score = cwt.remove_coi(
+                    nper, gv, score, vel, coi, dist, dt)
+
+                if len(nper) == 0:
+                    picks_by_method[pick_method] = (np.array([]), np.array([]))
+                    continue
+
                 # SNR
                 snr_nb, snr_bb = cwt.nb_filt_gauss(
                     ccf_lag, dt, 1.0 / nper, dist, alpha=cfg.SNR_ALPHA,
-                    vmin=cfg.VG_MIN, vmax=cfg.VG_MAX)
+                    vmin=cfg.VG_MIN, vmax=cfg.VG_MAX,
+                    snr_gap_periods=cfg.SNR_GAP_PERIODS,
+                    snr_min_noise_s=cfg.SNR_MIN_NOISE_S)
 
                 picks_by_method[pick_method] = (nper.copy(), gv.copy())
 
-                # Write group picks to CSV
+                # Write raw group picks to CSV
                 for iii in range(len(nper)):
                     if nper[iii] == 0:
                         continue
@@ -191,51 +220,20 @@ def process_pair(sfile):
                 # Phase velocity measurement
                 if (cfg.DO_PHASE and pick_method == 'argmax' and
                         len(nper) > 0 and c_ref is not None):
-                    try:
-                        d_cwt = compute_cwt(
-                            ccf_lag, dist, dt, Tmin=cfg.TMIN,
-                            vmin=cfg.VG_MIN, vmax=cfg.VG_MAX, vave=cfg.VAVE)
-                        ph = phase_for_picks(d_cwt, nper, gv, dist, c_ref)
-
-                        # Apply Hankel correction
-                        if cfg.DO_HANKEL:
-                            ok = np.isfinite(ph['phase_velocity'])
-                            if ok.any():
-                                ph['phase_velocity'] = hankel_correction(
-                                    ph['phase_velocity'], ph['T_scale'], dist)
-
-                        # Write phase picks
-                        for iii in range(len(nper)):
-                            c_val = ph['phase_velocity'][iii]
-                            if not np.isfinite(c_val) or c_val <= 0:
-                                continue
-                            slambda = nper[iii] * gv[iii]
-                            ratio = dist / slambda if slambda > 0 else 0
-                            line = (
-                                f'{ph["T_scale"][iii]:.3f},'
-                                f'{c_val:.4f},'
-                                f'{ph["T_centroid"][iii]:.3f},'
-                                f'{ph["T_inst"][iii]:.3f},'
-                                f'{ph["T_scale"][iii]:.3f},'
-                                f'{gv[iii]:.4f},'
-                                f'{ph["N_ambiguity"][iii]},'
-                                f'{snr_nb[iii]:.2f},{ratio:.1f},'
-                                f'{azi:.2f},{baz:.2f},{dist:.3f},'
-                                f'{lag},{comp},{cfg.STACK_TYPE},{pick_method}\n')
-                            fphase.write(line)
-                    except Exception as e:
-                        print(f'  Phase failed for {comp}/{lag}: {e}')
+                    _do_phase(ccf_lag, dist, dt, nper, gv, score, snr_nb,
+                              c_ref, azi, baz, lag, comp, fphase,
+                              all_qc_tables)
 
             # ── Diagnostic figure ───────────────────────────────────────
             if cfg.PLOT_FTAN and (cfg.MAX_FIGS == 0 or fig_count < cfg.MAX_FIGS):
-                # Compute SNR for the full period range
                 snr_per = per[per > 0]
                 snr_vals, _ = cwt.nb_filt_gauss(
                     ccf_lag, dt, 1.0 / snr_per, dist,
                     alpha=cfg.SNR_ALPHA,
-                    vmin=cfg.VG_MIN, vmax=cfg.VG_MAX)
+                    vmin=cfg.VG_MIN, vmax=cfg.VG_MAX,
+                    snr_gap_periods=cfg.SNR_GAP_PERIODS,
+                    snr_min_noise_s=cfg.SNR_MIN_NOISE_S)
 
-                # Phase picks for plotting (from argmax)
                 phase_plot = None
                 if cfg.DO_PHASE and c_ref is not None and 'argmax' in picks_by_method:
                     pam = picks_by_method.get('argmax', ([], []))
@@ -260,21 +258,21 @@ def process_pair(sfile):
                     amp, per, vel,
                     picks_argmax=picks_by_method.get('argmax'),
                     picks_topo=picks_by_method.get('topology'),
-                    picks_qc=picks_by_method.get('argmax'),  # argmax as main
+                    picks_qc=picks_by_method.get('argmax'),
                     snr_values=snr_vals,
                     snr_periods=snr_per,
                     phase_picks=phase_plot,
-                    farfield_factor=cfg.FARFIELD_MIN,
-                    snr_thresh=cfg.SNR_THRESH,
+                    farfield_factor=cfg.QC_FARFIELD[0],
+                    snr_thresh=cfg.QC_SNR_MIN,
                     output_dir=cfg.OUTPUT_FIGS,
-                    extra_info={'stack': cfg.STACK_TYPE,
-                                'Tmin': cfg.TMIN,
-                                f'n_argmax': len(picks_by_method.get('argmax', ([], []))[0]),
-                                f'n_topo': len(picks_by_method.get('topology', ([], []))[0])},
+                    extra_info={
+                        'stack': cfg.STACK_TYPE,
+                        'Tmin': cfg.TMIN,
+                        'n_argmax': len(picks_by_method.get('argmax', ([], []))[0]),
+                        'n_topo': len(picks_by_method.get('topology', ([], []))[0])},
                 )
                 fig_count += 1
 
-            # Collect for summary
             if lag == 'sym' and comp in ['ZZ', 'RR', 'TT']:
                 summary_panels.append({
                     'comp': comp, 'lag': lag,
@@ -295,7 +293,7 @@ def process_pair(sfile):
     fout.close()
     print(f'Wrote group picks: {dcfile}')
 
-    if cfg.DO_PHASE:
+    if cfg.DO_PHASE and fphase is not None:
         fphase.close()
         print(f'Wrote phase picks: {phase_file}')
 
@@ -303,16 +301,83 @@ def process_pair(sfile):
     if cfg.PLOT_FTAN and summary_panels:
         plot_pair_summary(spair, dist, cfg.STACK_TYPE,
                           summary_panels, output_dir=cfg.OUTPUT_FIGS)
-        print(f'Wrote summary figure: {spair}_summary.png')
+
+
+def _do_phase(ccf_lag, dist, dt, nper, gv, score, snr_nb,
+              c_ref, azi, baz, lag, comp, fphase, all_qc_tables):
+    """Measure phase velocity and write to file."""
+    try:
+        d_cwt = compute_cwt(
+            ccf_lag, dist, dt, Tmin=cfg.TMIN,
+            vmin=cfg.VG_MIN, vmax=cfg.VG_MAX, vave=cfg.VAVE)
+        ph = phase_for_picks(d_cwt, nper, gv, dist, c_ref)
+
+        # Hankel correction
+        if cfg.DO_HANKEL:
+            ok = np.isfinite(ph['phase_velocity'])
+            if ok.any():
+                ph['phase_velocity'] = hankel_correction(
+                    ph['phase_velocity'], ph['T_scale'], dist)
+
+        # Build QC table for this batch
+        qc_table = {
+            'group_velocity': gv.astype(float),
+            'phase_velocity': ph['phase_velocity'],
+            'snr_nbG': snr_nb.astype(float),
+            'ratio_d_lambda': np.array([
+                dist / (nper[i] * gv[i]) if gv[i] > 0 else 0
+                for i in range(len(nper))], dtype=float),
+            'pick_method': np.array(['argmax'] * len(nper)),
+            'nominal_period': nper.astype(float),
+            'score': score.astype(float),
+            'T_scale': ph['T_scale'],
+            'scale_j': ph['scale_j'],
+        }
+
+        # Run QC
+        qc_table = quality_control(
+            qc_table, dist,
+            snr_min=cfg.QC_SNR_MIN,
+            qc_vbounds=cfg.QC_VBOUNDS,
+            farfield=cfg.QC_FARFIELD,
+            band_edge_rungs=cfg.QC_BAND_EDGE_RUNGS,
+            vave=cfg.VAVE,
+            phase_jump=cfg.QC_PHASE_JUMP,
+            phase_ridge=cfg.QC_PHASE_RIDGE,
+            packet_periods=cfg.QC_PACKET_PERIODS)
+
+        all_qc_tables.append(qc_table)
+
+        # Write phase picks (raw, before QC -- QC flags are in the table)
+        for iii in range(len(nper)):
+            c_val = ph['phase_velocity'][iii]
+            if not np.isfinite(c_val) or c_val <= 0:
+                continue
+            slambda = nper[iii] * gv[iii]
+            ratio = dist / slambda if slambda > 0 else 0
+            line = (
+                f'{ph["T_scale"][iii]:.3f},'
+                f'{c_val:.4f},'
+                f'{ph["T_centroid"][iii]:.3f},'
+                f'{ph["T_inst"][iii]:.3f},'
+                f'{ph["T_scale"][iii]:.3f},'
+                f'{gv[iii]:.4f},'
+                f'{ph["N_ambiguity"][iii]},'
+                f'{snr_nb[iii]:.2f},{ratio:.1f},'
+                f'{azi:.2f},{baz:.2f},{dist:.3f},'
+                f'{lag},{comp},{cfg.STACK_TYPE},argmax\n')
+            fphase.write(line)
+
+    except Exception as e:
+        print(f'  Phase failed for {comp}/{lag}: {e}')
 
 
 def _write_products(CCFdata, per, vel, dist, dt, azi, baz, fout,
                     summary_panels):
     """Compute geometric-mean component products and write picks."""
-
     products = []
 
-    # 8-component product: (ZZ_pos * ZZ_neg * ZR_pos * ZR_neg * RZ_pos * RZ_neg * RR_pos * RR_neg)^(1/8)
+    # 8-component product
     needed = {'ZZ', 'ZR', 'RZ', 'RR'}
     have_all = all(
         comp in CCFdata['FTAN']['pos'] and comp in CCFdata['FTAN']['neg']
@@ -325,14 +390,13 @@ def _write_products(CCFdata, per, vel, dist, dt, azi, baz, fout,
         amp = np.prod(np.array(images), axis=0) ** (1.0 / 8)
         products.append(('all4', 'all2', amp))
 
-    # ZZ*ZR symmetric product
-    if ('ZZ' in CCFdata['FTAN']['sym'] and 'ZR' in CCFdata['FTAN']['sym']):
+    # Symmetric products
+    if 'ZZ' in CCFdata['FTAN']['sym'] and 'ZR' in CCFdata['FTAN']['sym']:
         amp = (CCFdata['FTAN']['sym']['ZZ'] *
                CCFdata['FTAN']['sym']['ZR']) ** 0.5
         products.append(('ZZ-ZR', 'sym', amp))
 
-    # RR*RZ symmetric product
-    if ('RR' in CCFdata['FTAN']['sym'] and 'RZ' in CCFdata['FTAN']['sym']):
+    if 'RR' in CCFdata['FTAN']['sym'] and 'RZ' in CCFdata['FTAN']['sym']:
         amp = (CCFdata['FTAN']['sym']['RR'] *
                CCFdata['FTAN']['sym']['RZ']) ** 0.5
         products.append(('RR-RZ', 'sym', amp))
@@ -343,7 +407,7 @@ def _write_products(CCFdata, per, vel, dist, dt, azi, baz, fout,
                 nper, gv, score = cwt.extract_dispersion(
                     amp, per, vel, dist,
                     vmax=cfg.VG_MAX, maxgap=cfg.MAXGAP,
-                    minlambda=cfg.MINLAMBDA)
+                    minlambda=cfg.MINLAMBDA, min_seg=cfg.MIN_SEG)
             elif pick_method == 'topology':
                 nper, gv, score = cwt.extract_curves_topology(
                     amp, per, vel, limit=cfg.TOPOLOGY_LIMIT)
@@ -357,13 +421,14 @@ def _write_products(CCFdata, per, vel, dist, dt, azi, baz, fout,
             if len(nper) == 0:
                 continue
 
-            # Use ZZ symmetric for SNR
             ccf_ref = CCFdata['ccf']['sym'].get('ZZ')
             if ccf_ref is None:
                 continue
             snr_nb, snr_bb = cwt.nb_filt_gauss(
                 ccf_ref, dt, 1.0 / nper, dist,
-                alpha=cfg.SNR_ALPHA, vmin=cfg.VG_MIN, vmax=cfg.VG_MAX)
+                alpha=cfg.SNR_ALPHA, vmin=cfg.VG_MIN, vmax=cfg.VG_MAX,
+                snr_gap_periods=cfg.SNR_GAP_PERIODS,
+                snr_min_noise_s=cfg.SNR_MIN_NOISE_S)
 
             for iii in range(len(nper)):
                 if nper[iii] == 0:
@@ -376,14 +441,12 @@ def _write_products(CCFdata, per, vel, dist, dt, azi, baz, fout,
                         f'{lag_name},{comp_name},{cfg.STACK_TYPE},{pick_method}\n')
                 fout.write(line)
 
-        # Add to summary panels
         summary_panels.append({
             'comp': comp_name, 'lag': lag_name,
             'amp': amp, 'per': per, 'vel': vel,
             'picks_argmax': None, 'picks_topo': None,
             'picks_qc': None, 'phase_picks': None,
         })
-
         print(f'  Done: product {comp_name}')
 
 
