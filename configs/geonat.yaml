@@ -64,11 +64,12 @@ do_phase: true
 phase_c_min: 0.3
 phase_c_max: 3.5
 phase_snr_thresh_db: 5.0
-# Haute-Sorne network reference (VSG mode-separated stack), 0.65-4.9 s.
-# Only chooses the cycle N, one per continuous pick segment: a segment
-# overlapping 0.65-4.9 s is resolved over its full length; a segment
-# entirely outside that range gets NaN phase velocity.
-phase_ref_file: /home/users/h/henrymi/cwt-dispersion-picking/refs/ref_rayleigh_fundamental_phase_hautesorne.txt
+# GEONAT reference: median c(T) of QC-passed phase picks from a 200-pair
+# test run (random pairs, 129 source stations) that used the Haute-Sorne
+# curve (refs/ref_rayleigh_fundamental_phase_hautesorne.txt), 0.21-5.16 s.
+# Only chooses the cycle N, one per continuous pick segment; a segment
+# entirely outside the curve's band gets NaN phase velocity.
+phase_ref_file: /home/users/h/henrymi/cwt-dispersion-picking/refs/c_ref_geonat_pass1_test200.dat
 phase_ref_fallback: null
 phase_ref_min_pairs: 3
 do_hankel: true
