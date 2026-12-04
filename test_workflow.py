@@ -367,6 +367,107 @@ def test_load_yaml_unknown_key():
 
 # ── Run all tests ────────────────────────────────────────────────────────────
 
+def test_build_glr0():
+    """G_LR0 recovers a common Rayleigh wavelet from ZZ, RR and the
+    +/-90 deg ZR/RZ copies, and PWS down-weights an incoherent input."""
+    from scipy.signal import hilbert
+    from pick_dispersion import build_glr0
+    dt, n = 0.01, 4001
+    t = (np.arange(n) - n // 2) * dt
+    w = sum(np.exp(-((t - s * 5.0) / 0.5) ** 2) * np.cos(2 * np.pi * 1.5 * t)
+            for s in (1, -1))  # causal + acausal arrival
+    sgn = np.sign(t)
+    hw = np.imag(hilbert(w))
+    zr = -sgn * hw   # ZR = -e*H[ZZ] on pos lag (time-reversed on neg)
+    rz = sgn * hw    # RZ = +e*H[ZZ]
+    g = build_glr0(w, w, zr, rz)
+    win = np.abs(np.abs(t) - 5.0) < 1.0
+    cc = np.corrcoef(g[win], w[win])[0, 1]
+    assert cc > 0.99, cc
+    assert abs(np.max(np.abs(g)) / np.max(np.abs(w)) - 1) < 0.05
+    # wrong sign convention destroys the coherence
+    g_bad = build_glr0(w, w, -zr, -rz)
+    assert np.max(np.abs(g_bad)) < 0.2 * np.max(np.abs(g))
+    # incoherent RZ (noise only) and weak independent noise on the rest:
+    # PWS down-weights it against the linear mean of the aligned traces
+    rng = np.random.default_rng(1)
+    nz = [0.05 * rng.standard_normal(n) for _ in range(3)]
+    noise = 0.5 * rng.standard_normal(n)
+    g_n = build_glr0(w + nz[0], w + nz[1], zr + nz[2], noise)
+    lin = (3 * w + sum(nz[:2]) + sgn * np.imag(hilbert(nz[2]))
+           - sgn * np.imag(hilbert(noise))) / 4
+    off = (np.abs(t) > 8) & (np.abs(t) < 18)  # no signal there
+    assert np.std(g_n[off]) < 0.5 * np.std(lin[off]), (
+        np.std(g_n[off]), np.std(lin[off]))
+    assert np.corrcoef(g_n[win], w[win])[0, 1] > 0.8
+
+
+def test_farfield_period_limits():
+    """Tmax_pair = d/(ff_min*U), Tmin_pair = d/(ff_max*U) for constant c;
+    the ref curve is held flat outside its band."""
+    from quality_control import farfield_period_limits
+    T = np.linspace(1.0, 2.0, 11)
+    tmin, tmax = farfield_period_limits(10.0, T, np.full(11, 2.0),
+                                        (2.0, 10.0))
+    assert abs(tmax - 2.5) < 1e-3 and abs(tmin - 0.5) < 1e-3, (tmin, tmax)
+    # dispersive c: dist >= 2*T*U_ref(T) at Tmax, fails just above
+    from phase_velocity import group_from_phase
+    T = np.linspace(0.2, 5.0, 49)
+    c = 1.0 + 0.3 * T
+    _, tmax = farfield_period_limits(8.0, T, c, (2.0, 10.0))
+    U = np.interp(tmax, T, group_from_phase(T, c))
+    assert abs(8.0 - 2.0 * tmax * U) < 0.01, (tmax, U)
+
+
+def test_quality_control_farfield_per_pair():
+    """With farfield_T a pick beyond Tmax_pair fails 'farfield' for group
+    and phase whatever its own velocity; per-pick mode would keep it."""
+    from quality_control import quality_control
+    T = np.array([1.0, 2.0, 3.0, 3.0])
+    U = np.array([1.0, 1.0, 0.3, 1.0])  # slow pick at 3 s: d/(TU) = 11
+    p = {'group_velocity': U, 'phase_velocity': U * 1.3,
+         'snr_nbG': np.full(4, 20.0), 'ratio_d_lambda': 10.0 / (T * U),
+         'T_scale': T, 'nominal_period': T, 'pick_method': np.array(['argmax'] * 4),
+         'score': np.ones(4)}
+    q = quality_control(dict(p), 10.0, farfield=(2.0, 12.0), vave=1.0,
+                        band_edge_rungs=0)
+    assert q['group_ok'][2], 'per-pick test keeps the slow pick'
+    q = quality_control(dict(p), 10.0, farfield=(2.0, 12.0), vave=1.0,
+                        band_edge_rungs=0, farfield_T=(0.5, 2.5))
+    assert list(q['group_ok']) == [True, True, False, False], q['group_ok']
+    assert list(q['phase_ok']) == [True, True, False, False], q['phase_ok']
+    assert q['group_killer'][2] == 'farfield' == q['phase_killer'][3]
+
+
+def test_phase_components_group_only():
+    """A component outside PHASE_COMPONENTS (c_ref=None in _phase_qc) gets
+    NaN phase and phase_ok False but the same group QC verdicts."""
+    from scipy.interpolate import interp1d
+    import config as cfg
+    import pick_dispersion as pdp
+    from phase_velocity import group_from_phase
+    dt, n, dist = 0.01, 8192, 8.0
+    f = np.fft.rfftfreq(n, dt)
+    c = 1.2 + 0.4 * np.exp(-f)
+    zz = np.fft.irfft(np.exp(-((f - 1.0) / 0.6) ** 2) * np.exp(
+        -1j * 2 * np.pi * f * dist / c + 1j * np.pi / 4), n)
+    cref = interp1d(1 / f[1:][::-1], c[1:][::-1], bounds_error=False)
+    per = np.array([0.6, 0.8, 1.0, 1.3, 1.6])
+    U = group_from_phase(per, cref(per))
+    picks = {'argmax': (per, U, np.ones(5), np.full(5, 50.0))}
+    saved = (cfg.TMIN, cfg.VG_MIN, cfg.VG_MAX, cfg.VAVE)
+    cfg.TMIN, cfg.VG_MIN, cfg.VG_MAX, cfg.VAVE = 0.3, 0.5, 4.0, 1.0
+    try:
+        a = pdp._phase_qc(zz, dist, dt, picks, cref)
+        b = pdp._phase_qc(zz, dist, dt, picks, None)
+    finally:
+        cfg.TMIN, cfg.VG_MIN, cfg.VG_MAX, cfg.VAVE = saved
+    assert a['phase_ok'].any() and np.allclose(
+        a['phase_velocity'], cref(a['T_scale']), rtol=0.01)
+    assert np.all(np.isnan(b['phase_velocity'])) and not b['phase_ok'].any()
+    assert np.array_equal(a['group_ok'], b['group_ok'])
+    assert np.array_equal(a['T_scale'], b['T_scale'])
+
 if __name__ == '__main__':
     print('Running tests...\n')
 
@@ -389,6 +490,11 @@ if __name__ == '__main__':
         ('resolve_phase_unwrap_fallback', test_resolve_phase_unwrap_fallback),
         ('products_without_ftan', test_products_without_ftan),
         ('load_yaml_unknown_key', test_load_yaml_unknown_key),
+        ('build_glr0', test_build_glr0),
+        ('farfield_period_limits', test_farfield_period_limits),
+        ('quality_control_farfield_per_pair',
+         test_quality_control_farfield_per_pair),
+        ('phase_components_group_only', test_phase_components_group_only),
     ]
 
     for name, func in tests:

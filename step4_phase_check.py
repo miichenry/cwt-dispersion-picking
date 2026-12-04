@@ -20,7 +20,7 @@ Data come from the merged tables of step1_merge_picks.py:
 
 Usage:
     python step4_phase_check.py --config configs/geonat.yaml
-        [--periods 1 2 3 4] [--component ZZ] [--source picks|export]
+        [--periods 1 2 3 4] [--component GLR0] [--source picks|export]
         [--lag sym] [--pick_method all] [--tol 0.1]
 """
 
@@ -118,7 +118,8 @@ def main():
     parser.add_argument('--config', default=None)
     parser.add_argument('--periods', type=float, nargs='+',
                         default=[1.0, 2.0, 3.0, 4.0])
-    parser.add_argument('--component', default='ZZ')
+    parser.add_argument('--component', default=None,
+                        help='Default: GLR0 if it has phase rows, else ZZ')
     parser.add_argument('--source', choices=('picks', 'export'),
                         default='picks')
     parser.add_argument('--lag', default='sym')
@@ -132,8 +133,15 @@ def main():
     if args.config:
         cfg.load_yaml(args.config)
 
+    auto = args.component is None
+    if auto:
+        args.component = 'GLR0'
     data = load_data(args.source, args.component, args.lag, args.pick_method,
                      args.qc_csv, args.export_csv)
+    if auto and len(data) == 0:
+        args.component = 'ZZ'
+        data = load_data(args.source, 'ZZ', args.lag, args.pick_method,
+                         args.qc_csv, args.export_csv)
     if len(data) == 0:
         raise SystemExit('No phase velocities to plot')
     # period columns are written with 3 decimals; round to group equal scales

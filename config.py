@@ -79,6 +79,11 @@ SNR_MIN_NOISE_S = 10.0
 # ============================================================================
 
 COMPONENTS = ['ZZ', 'RR', 'RZ', 'ZR', 'TT']
+# Add 'GLR0' to COMPONENTS for the derived Rayleigh fundamental-mode trace
+# G_LR0 (Nayak & Thurber 2020): phase-weighted stack of ZZ, RR and the
+# 90-degree-shifted ZR, RZ of PHASE_STACK_TYPE. Its group picks, SNR and
+# phase are all measured on that one trace.
+GLR0_PWS_POWER = 2.0
 LAG_TYPES = ['pos', 'neg', 'sym']
 DO_PRODUCTS = True
 
@@ -97,6 +102,11 @@ PHASE_REF_FILE = None
 PHASE_REF_FALLBACK = None
 PHASE_REF_MIN_PAIRS = 3
 DO_HANKEL = True
+# Components whose phase velocity is measured (and that build the pass-2
+# reference). Others keep group picks, group QC and group export only
+# (phase_velocity NaN, phase_ok 0). As in Haute-Sorne: phase on G_LR0 only
+# (add 'GLR0' to COMPONENTS).
+PHASE_COMPONENTS = ['GLR0']
 
 # ============================================================================
 # QUALITY CONTROL
@@ -105,6 +115,10 @@ DO_HANKEL = True
 QC_SNR_MIN = 5.0
 QC_VBOUNDS = (0.2, 5.0)
 QC_FARFIELD = (3.0, 10.0)
+# Far-field as a per-pair period limit: keep T in [Tmin_pair, Tmax_pair]
+# where dist = ff * T * U_ref(T) (U_ref from the phase reference curve),
+# for group AND phase. False: per-pick test dist/(T*U_pick) (group only).
+QC_FARFIELD_PER_PAIR = False
 QC_BAND_EDGE_RUNGS = 1
 QC_PHASE_GT_GROUP = True
 QC_SCALE_DEDUPE = True
@@ -183,6 +197,7 @@ _YAML_MAP = {
     'snr_min_noise_s':    'SNR_MIN_NOISE_S',
     'components':         'COMPONENTS',
     'lag_types':          'LAG_TYPES',
+    'glr0_pws_power':     'GLR0_PWS_POWER',
     'do_products':        'DO_PRODUCTS',
     'do_phase':           'DO_PHASE',
     'phase_c_min':        'PHASE_C_MIN',
@@ -192,9 +207,11 @@ _YAML_MAP = {
     'phase_ref_fallback': 'PHASE_REF_FALLBACK',
     'phase_ref_min_pairs': 'PHASE_REF_MIN_PAIRS',
     'do_hankel':          'DO_HANKEL',
+    'phase_components':   'PHASE_COMPONENTS',
     'qc_snr_min':         'QC_SNR_MIN',
     'qc_vbounds':         'QC_VBOUNDS',
     'qc_farfield':        'QC_FARFIELD',
+    'qc_farfield_per_pair': 'QC_FARFIELD_PER_PAIR',
     'qc_band_edge_rungs': 'QC_BAND_EDGE_RUNGS',
     'qc_phase_gt_group':  'QC_PHASE_GT_GROUP',
     'qc_scale_dedupe':    'QC_SCALE_DEDUPE',

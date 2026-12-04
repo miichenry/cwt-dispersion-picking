@@ -52,7 +52,7 @@ except ImportError as _e:
     HAVE_MAP = False
     _MAP_IMPORT_ERROR = str(_e)
 
-SINGLE_COMPS = ('ZZ', 'ZR', 'RZ', 'RR', 'TT')
+SINGLE_COMPS = ('ZZ', 'ZR', 'RZ', 'RR', 'TT', 'GLR0')
 PRODUCT_COMPS = ('all4', 'ZZ-ZR', 'RR-RZ')
 
 
@@ -192,12 +192,18 @@ def plot_histograms(picks, outdir, tmin, tmax, vmin, vmax, dt, dv,
                     src_label=''):
     """Period-velocity density histograms per component."""
     comp_list = ['ZZ', 'ZR', 'RZ', 'RR', 'all4', 'ZZ-ZR', 'RR-RZ', 'TT']
+    if 'GLR0' in set(picks.component):
+        comp_list.append('GLR0')
     # align bin edges to data resolution (centered on data values to avoid gaps)
     bins = [np.arange(tmin - dt / 2, tmax + dt, dt),
             np.arange(vmin - dv / 2, vmax + dv, dv)]
 
-    nrows, ncols = 4, 2
-    fig, axs = plt.subplots(nrows, ncols, figsize=(12, 14))
+    ncols = 2
+    nrows = -(-len(comp_list) // ncols)
+    fig, axs = plt.subplots(nrows, ncols, figsize=(12, 3.5 * nrows),
+                            squeeze=False)
+    for ax in axs.flat[len(comp_list):]:
+        ax.set_visible(False)
 
     for i, comp in enumerate(comp_list):
         row, col = divmod(i, ncols)
@@ -752,14 +758,17 @@ def main():
 
     # 3. Curves overlaid
     print('\n--- Curves overlaid ---')
-    plot_curves_overlaid(picks, outdir, comps=('ZZ', 'TT'),
+    has_glr0 = 'GLR0' in set(picks.component)
+    plot_curves_overlaid(picks, outdir,
+                         comps=('ZZ', 'TT') + (('GLR0',) if has_glr0 else ()),
                          lag=args.lag, method=args.method,
                          score_thresh=args.score_thresh, export=export)
 
     # 4. Median + percentile envelope
     print('\n--- Median + percentile envelope ---')
     plot_median_envelope(picks, outdir,
-                         comps=('ZZ', 'RR', 'TT', 'ZZ-ZR', 'RR-RZ'),
+                         comps=('ZZ', 'RR', 'TT', 'ZZ-ZR', 'RR-RZ')
+                         + (('GLR0',) if has_glr0 else ()),
                          lag=args.lag, method=args.method,
                          score_thresh=args.score_thresh,
                          phase=phase, export=export, ref=ref)

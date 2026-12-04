@@ -7,7 +7,8 @@ Usage:
     python step0_phase_pass2.py --config configs/geonat.yaml [--from-group]
 
 Default: build a data-driven median reference from the QC-passed phase
-picks of pass 1, for pass 2.
+picks of pass 1, for pass 2, from the phase_components only
+(--components, default PHASE_COMPONENTS, e.g. GLR0; never Love TT).
 
 --from-group: build a first-guess reference with no model, from the group
 picks alone (dispersion_csv/, e.g. a group-only run): median U(T) over
@@ -37,12 +38,18 @@ def main():
                              '(--from-group; Haute-Sorne: 1.2-1.4)')
     parser.add_argument('--comp', default='ZZ',
                         help='Component for --from-group')
+    parser.add_argument('--components', nargs='+', default=None,
+                        help='Components whose QC-passed phase picks build '
+                             'the pass-2 reference (default: '
+                             'phase_components from the config)')
     parser.add_argument('--min-pairs', type=int, default=50,
                         help='Min pairs per period for --from-group (the '
                              'anchor is the longest period passing it)')
     args = parser.parse_args()
     if args.config:
         cfg.load_yaml(args.config)
+    if args.components is None:
+        args.components = list(cfg.PHASE_COMPONENTS)
     if args.from_group:
         return reference_from_group(args.ratio, args.comp, args.min_pairs)
 
@@ -56,8 +63,10 @@ def main():
         return
 
     # Build the reference curve
+    print(f'Components: {" ".join(args.components)}')
     c_ref = build_reference_curve(phase_files,
-                                  min_pairs=cfg.PHASE_REF_MIN_PAIRS)
+                                  min_pairs=cfg.PHASE_REF_MIN_PAIRS,
+                                  components=args.components)
 
     # Save the reference curve
     ref_file = os.path.join(cfg.OUTPUT_ROOT, 'c_ref.dat')
@@ -86,6 +95,8 @@ def main():
             valid = np.isfinite(df['phase_velocity']) & (df['phase_velocity'] > 0)
             if 'phase_ok' in df.columns:
                 valid &= df['phase_ok'].astype(bool)
+            if 'component' in df.columns:
+                valid &= df['component'].isin(args.components)
             all_T.extend(df.loc[valid, 'period'].values)
             all_c.extend(df.loc[valid, 'phase_velocity'].values)
         except Exception:

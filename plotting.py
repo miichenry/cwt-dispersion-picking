@@ -27,6 +27,7 @@ def plot_ftan_diagnostic(
     picks_qc=None,
     phase_picks=None,
     farfield_factor=1.0,
+    farfield_T=None,
     output_dir='.',
     extra_info=None,
 ):
@@ -59,6 +60,9 @@ def plot_ftan_diagnostic(
         Phase velocity picks.
     farfield_factor : float
         d/lambda threshold for far-field line.
+    farfield_T : tuple (Tmin_pair, Tmax_pair) or None
+        Per-pair far-field period window: drawn as vertical lines instead
+        of the per-pick curve v = dist / (farfield_factor * T).
     output_dir : str
         Output directory.
     extra_info : dict or None
@@ -81,14 +85,23 @@ def plot_ftan_diagnostic(
         cmap='inferno', interpolation='bilinear')
     fig.colorbar(im, ax=ax, shrink=0.7, label='Norm. amplitude')
 
-    # Far-field boundary: T where dist / (T * v) = farfield_factor
-    # => v = dist / (farfield_factor * T)
-    ff_T = np.linspace(per[0], per[-1], 200)
-    ff_v = dist / (farfield_factor * ff_T)
-    valid = (ff_v >= vel[0]) & (ff_v <= vel[-1])
-    if valid.any():
-        ax.plot(ff_T[valid], ff_v[valid], 'y--', lw=1.5, alpha=0.8,
-                label=f'd/{farfield_factor:.0f}$\\lambda$')
+    if farfield_T is not None:
+        # Per-pair far-field window from the reference curve
+        for t, lab in zip(farfield_T, (
+                '$T_{min}$ pair',
+                f'$T_{{max}}$ pair (d={farfield_factor:g}$\\lambda_{{ref}}$)')):
+            if per[0] <= t <= per[-1]:
+                ax.axvline(t, color='y', ls='--', lw=1.5, alpha=0.8,
+                           label=lab)
+    else:
+        # Far-field boundary: T where dist / (T * v) = farfield_factor
+        # => v = dist / (farfield_factor * T)
+        ff_T = np.linspace(per[0], per[-1], 200)
+        ff_v = dist / (farfield_factor * ff_T)
+        valid = (ff_v >= vel[0]) & (ff_v <= vel[-1])
+        if valid.any():
+            ax.plot(ff_T[valid], ff_v[valid], 'y--', lw=1.5, alpha=0.8,
+                    label=f'd/{farfield_factor:.0f}$\\lambda$')
 
     # Raw picks
     if picks_argmax is not None and len(picks_argmax[0]) > 0:

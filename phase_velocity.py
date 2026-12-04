@@ -507,7 +507,7 @@ def phase_for_picks(d, pick_per, pick_gv, dist, c_ref,
 
 # ── Reference curve builder ─────────────────────────────────────────────────
 
-def build_reference_curve(phase_files, min_pairs=3):
+def build_reference_curve(phase_files, min_pairs=3, components=None):
     """
     Build a median reference phase-velocity curve from per-pair results.
 
@@ -517,6 +517,11 @@ def build_reference_curve(phase_files, min_pairs=3):
         Paths to CSV files with columns: period, phase_velocity.
     min_pairs : int
         Minimum number of pairs at a period to include it.
+    components : iterable or None
+        Keep only rows whose 'component' is listed (step0 passes
+        PHASE_COMPONENTS, e.g. ['GLR0'], so Love TT cannot bias the
+        Rayleigh reference). None keeps all rows (also when the CSV has no
+        component column).
 
     Returns
     -------
@@ -533,6 +538,8 @@ def build_reference_curve(phase_files, min_pairs=3):
             ok = np.isfinite(df['phase_velocity']) & (df['phase_velocity'] > 0)
             if 'phase_ok' in df.columns:
                 ok &= df['phase_ok'].astype(bool)
+            if components is not None and 'component' in df.columns:
+                ok &= df['component'].isin(list(components))
             all_T.extend(df.loc[ok, 'period'].values)
             all_c.extend(df.loc[ok, 'phase_velocity'].values)
         except Exception:

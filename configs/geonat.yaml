@@ -51,6 +51,7 @@ components:
   - RZ
   - ZR
   - TT
+  - GLR0       # derived: G_LR0 from the linear-stack ZZ, RR, ZR, RZ
 
 lag_types:
   - pos
@@ -73,11 +74,18 @@ phase_ref_file: /home/users/h/henrymi/cwt-dispersion-picking/refs/c_ref_geonat_p
 phase_ref_fallback: null
 phase_ref_min_pairs: 3
 do_hankel: true
+# Phase velocity only on G_LR0, as in Haute-Sorne; the other components
+# keep group picks/QC/export (phase NaN). Also the pass-2 reference set.
+phase_components:
+  - GLR0
 
 # ── Quality control ──────────────────────────────────────────────────────
 qc_snr_min: 5.0
 qc_vbounds: [0.2, 5.0]
 qc_farfield: [2.0, 10.0]
+# Far-field as a per-pair period window from the reference curve:
+# Tmax_pair = largest T with dist >= 2 * T * U_ref(T) (group AND phase)
+qc_farfield_per_pair: true
 qc_band_edge_rungs: 1
 qc_phase_gt_group: true
 qc_scale_dedupe: true
@@ -89,7 +97,7 @@ qc_max_std: 0.2
 # ── Export (Haute-Sorne recipe) ──────────────────────────────────────────
 export_phase_vbounds: [0.2, 4.5]
 export_group_vbounds: [0.2, 3.6]
-export_phase_ff_min: 1.5
+export_phase_ff_min: null      # redundant with qc_farfield_per_pair
 export_band_phase: null
 export_band_group: null
 phase_bounds_file: null
