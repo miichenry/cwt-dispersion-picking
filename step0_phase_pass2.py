@@ -4,13 +4,14 @@ Phase velocity pass 2: build median reference curve from pass-1 results,
 then re-run phase measurement on all pairs using the reference.
 
 Usage:
-    python step0_phase_pass2.py
+    python step0_phase_pass2.py [--config configs/geonat.yaml]
 
 Run this after all SLURM tasks from pass 1 have finished.
 """
 
 import os
 import glob
+import argparse
 import numpy as np
 import pandas as pd
 from scipy.interpolate import interp1d
@@ -20,6 +21,14 @@ from phase_velocity import build_reference_curve
 
 
 def main():
+    parser = argparse.ArgumentParser(
+        description='Build median phase-velocity reference from pass 1')
+    parser.add_argument('--config', default=None,
+                        help='Path to YAML config file')
+    args = parser.parse_args()
+    if args.config:
+        cfg.load_yaml(args.config)
+
     # Find all pass-1 phase CSVs
     phase_pattern = os.path.join(cfg.OUTPUT_PHASE, '*_phase.csv')
     phase_files = sorted(glob.glob(phase_pattern))

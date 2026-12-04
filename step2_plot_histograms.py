@@ -3,7 +3,7 @@
 Plot pick-density histograms per component with mean +/- 2sigma.
 
 Usage:
-    python step2_plot_histograms.py [--tmax TMAX] [merged_csv_file]
+    python step2_plot_histograms.py [--config configs/geonat.yaml] [--tmax TMAX] [csv_file]
 
 If no CSV is given, uses the default merged output from config.
 """
@@ -77,11 +77,16 @@ def plot_panel(picks, ax, bins, title='', dmax=None, std_mult=2):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('csv_file', nargs='?', default=None)
+    parser.add_argument('--config', default=None,
+                        help='Path to YAML config file')
     parser.add_argument('--tmax', type=float, default=None)
     parser.add_argument('--pick_method', default='argmax')
     parser.add_argument('--lag', default='sym')
     parser.add_argument('--score_thresh', type=float, default=0.5)
     args = parser.parse_args()
+
+    if args.config:
+        cfg.load_yaml(args.config)
 
     # Find the CSV
     if args.csv_file:
