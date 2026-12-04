@@ -3,7 +3,7 @@
 Main per-pair processing script for CWT-based dispersion picking.
 
 Usage:
-    python pick_dispersion.py <h5_file>
+    python pick_dispersion.py [--config configs/geonat.yaml] <h5_file>
 
 Reads a NoisePy stacked cross-correlation H5 file and:
 1. Computes CWT/FTAN images for all components and lag types
@@ -18,6 +18,7 @@ Reads a NoisePy stacked cross-correlation H5 file and:
 
 import sys
 import os
+import argparse
 import numpy as np
 import matplotlib
 matplotlib.use('Agg')
@@ -82,8 +83,12 @@ def load_reference():
     return c_ref
 
 
+_fig_count = 0  # global across all process_pair calls within one SLURM task
+
+
 def process_pair(sfile):
     """Process one H5 file: FTAN, pick, phase, QC, export, plot."""
+    global _fig_count
 
     # Parse station pair name
     fname = os.path.basename(sfile)
@@ -134,7 +139,6 @@ def process_pair(sfile):
         CCFdata['coi'][lag] = {}
 
     summary_panels = []
-    fig_count = 0
 
     # Collect all picks for QC (per component/lag)
     all_qc_tables = []
@@ -225,15 +229,16 @@ def process_pair(sfile):
                               all_qc_tables)
 
             # ── Diagnostic figure ───────────────────────────────────────
-            if cfg.PLOT_FTAN and (cfg.MAX_FIGS == 0 or fig_count < cfg.MAX_FIGS):
-                snr_per = per[per > 0]
-                snr_vals, _ = cwt.nb_filt_gauss(
-                    ccf_lag, dt, 1.0 / snr_per, dist,
-                    alpha=cfg.SNR_ALPHA,
-                    vmin=cfg.VG_MIN, vmax=cfg.VG_MAX,
-                    snr_gap_periods=cfg.SNR_GAP_PERIODS,
-                    snr_min_noise_s=cfg.SNR_MIN_NOISE_S)
-
+            plot_comps = getattr(cfg, 'PLOT_COMPONENTS', None)
+            plot_lags = getattr(cfg, 'PLOT_LAGS', None)
+            want_plot = cfg.PLOT_FTAN
+            if want_plot and plot_comps and comp not in plot_comps:
+                want_plot = False
+            if want_plot and plot_lags and lag not in plot_lags:
+                want_plot = False
+            if want_plot and cfg.MAX_FIGS > 0 and _fig_count >= cfg.MAX_FIGS:
+                want_plot = False
+            if want_plot:
                 phase_plot = None
                 if cfg.DO_PHASE and c_ref is not None and 'argmax' in picks_by_method:
                     pam = picks_by_method.get('argmax', ([], []))
@@ -259,11 +264,8 @@ def process_pair(sfile):
                     picks_argmax=picks_by_method.get('argmax'),
                     picks_topo=picks_by_method.get('topology'),
                     picks_qc=picks_by_method.get('argmax'),
-                    snr_values=snr_vals,
-                    snr_periods=snr_per,
                     phase_picks=phase_plot,
                     farfield_factor=cfg.QC_FARFIELD[0],
-                    snr_thresh=cfg.QC_SNR_MIN,
                     output_dir=cfg.OUTPUT_FIGS,
                     extra_info={
                         'stack': cfg.STACK_TYPE,
@@ -271,7 +273,7 @@ def process_pair(sfile):
                         'n_argmax': len(picks_by_method.get('argmax', ([], []))[0]),
                         'n_topo': len(picks_by_method.get('topology', ([], []))[0])},
                 )
-                fig_count += 1
+                _fig_count += 1
 
             if lag == 'sym' and comp in ['ZZ', 'RR', 'TT']:
                 summary_panels.append({
@@ -297,8 +299,8 @@ def process_pair(sfile):
         fphase.close()
         print(f'Wrote phase picks: {phase_file}')
 
-    # Summary figure
-    if cfg.PLOT_FTAN and summary_panels:
+    # Summary figure (off by default; set plot_summary: true in YAML)
+    if getattr(cfg, 'PLOT_SUMMARY', False) and summary_panels:
         plot_pair_summary(spair, dist, cfg.STACK_TYPE,
                           summary_panels, output_dir=cfg.OUTPUT_FIGS)
 
@@ -451,7 +453,14 @@ def _write_products(CCFdata, per, vel, dist, dt, azi, baz, fout,
 
 
 if __name__ == '__main__':
-    if len(sys.argv) < 2:
-        print('Usage: python pick_dispersion.py <h5_file>')
-        sys.exit(1)
-    process_pair(sys.argv[1])
+    parser = argparse.ArgumentParser(
+        description='CWT dispersion picking for one station pair')
+    parser.add_argument('h5_file', help='Path to the H5 cross-correlation file')
+    parser.add_argument('--config', default=None,
+                        help='Path to YAML config file (e.g. configs/geonat.yaml)')
+    args = parser.parse_args()
+
+    if args.config:
+        cfg.load_yaml(args.config)
+
+    process_pair(args.h5_file)

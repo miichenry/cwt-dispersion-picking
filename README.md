@@ -65,7 +65,8 @@ Each station pair produces detailed multi-panel figures showing:
 
 | File | Description |
 |------|-------------|
-| `config.py` | All paths and parameters -- edit this first |
+| `config.py` | Default parameters + YAML loader (`load_yaml()`) |
+| `configs/` | Per-project YAML configs (e.g. `geonat.yaml`) |
 | `cwt_dispersion.py` | CWT FTAN engine (Morlet CWT, Tukey windowing, RegularGridInterpolator, COI, argmax/topology pickers, narrowband SNR with gap) |
 | `phase_velocity.py` | Bensen phase velocity (phase at group arrival, centroid period, unwrapping with fallback reference, Hankel correction) |
 | `quality_control.py` | Full QC pipeline (8 gates) and export aggregation (median per CWT period) |
@@ -81,33 +82,36 @@ Each station pair produces detailed multi-panel figures showing:
 
 ### 1. Configure
 
-Edit `config.py`:
+Create a YAML config for your project (see `configs/geonat.yaml` as a template):
 
-```python
-PROJECT_ROOT = '/path/to/your/project'
-CC_PATH = os.path.join(PROJECT_ROOT, 'stacked/h5/files')
-TMIN = 0.1        # shortest period (s)
-VG_MIN = 0.2      # group velocity min (km/s)
-VG_MAX = 5.0      # group velocity max (km/s)
-PLOT_FTAN = True   # diagnostic figures
-DO_PHASE = True    # phase velocity
+```yaml
+project_root: /path/to/your/project
+cc_path: /path/to/stacked/h5/files
+stationxml: /path/to/stations.xml
 
-# QC settings (Bensen et al. 2007 defaults)
-QC_FARFIELD = (3.0, 10.0)   # d/lambda range for group picks
-QC_BAND_EDGE_RUNGS = 1      # CWT rungs from Tmax to reject
-QC_PHASE_RIDGE = False       # optional crest-jump filter
+output_root: ${project_root}/post/picking_CWT
+output_disp: ${output_root}/dispersion_csv
+output_phase: ${output_root}/disp_phase
+output_figs: ${output_root}/ftan_figures
+output_merged: ${output_root}/merged
+
+vg_max: 4.0
+plot_ftan: true
+do_phase: true
 ```
+
+The `${var}` syntax references other YAML keys. All parameters in `config.py` have defaults; the YAML only needs to override what differs.
 
 ### 2. Generate file list
 
 ```bash
-bash create_filelist.sh
+bash create_filelist.sh configs/geonat.yaml
 ```
 
 ### 3. Submit picking (pass 1)
 
 ```bash
-sbatch run_picking.slurm
+sbatch run_picking.slurm configs/geonat.yaml
 ```
 
 Output:
@@ -118,23 +122,23 @@ Output:
 ### 4. Phase pass 2
 
 ```bash
-python step0_phase_pass2.py
+python step0_phase_pass2.py --config configs/geonat.yaml
 ```
 
-Builds `c_ref.dat`, then set `PHASE_REF_FILE` in config and re-run.
+Builds `c_ref.dat`, then set `phase_ref_file` in the YAML and re-run.
 
-For lateral contrast, also set `PHASE_REF_FALLBACK` to a second reference curve.
+For lateral contrast, also set `phase_ref_fallback` to a second reference curve.
 
 ### 5. Merge picks
 
 ```bash
-python step1_merge_picks.py
+python step1_merge_picks.py --config configs/geonat.yaml
 ```
 
 ### 6. Plot histograms
 
 ```bash
-python step2_plot_histograms.py [--tmax 3.0]
+python step2_plot_histograms.py --config configs/geonat.yaml [--tmax 3.0]
 ```
 
 ## Dependencies
@@ -143,6 +147,7 @@ python step2_plot_histograms.py [--tmax 3.0]
 - numpy, scipy, matplotlib, pandas, h5py, pyasdf
 - pycwt (Morlet wavelet transform)
 - findpeaks (topology-based peak detection)
+- PyYAML
 
 ## References
 

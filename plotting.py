@@ -6,7 +6,7 @@ Produces detailed multi-panel figures for each station pair showing:
 - Raw picks from both argmax and topology methods
 - QC-filtered picks with rejection reasons
 - Far-field boundary (wavelength = distance line)
-- Narrowband SNR curve
+
 - Phase-velocity picks (when available)
 - Component-product FTAN images
 """
@@ -25,11 +25,8 @@ def plot_ftan_diagnostic(
     picks_argmax=None,
     picks_topo=None,
     picks_qc=None,
-    snr_values=None,
-    snr_periods=None,
     phase_picks=None,
     farfield_factor=1.0,
-    snr_thresh=5.0,
     output_dir='.',
     extra_info=None,
 ):
@@ -58,24 +55,17 @@ def plot_ftan_diagnostic(
         Raw topology picks.
     picks_qc : tuple (per, gv) or None
         QC-filtered picks.
-    snr_values : array or None
-        Narrowband SNR values per period.
-    snr_periods : array or None
-        Periods corresponding to snr_values.
     phase_picks : tuple (per, c) or None
         Phase velocity picks.
     farfield_factor : float
         d/lambda threshold for far-field line.
-    snr_thresh : float
-        SNR threshold for the dashed line.
     output_dir : str
         Output directory.
     extra_info : dict or None
         Additional metadata to display.
     """
     has_phase = phase_picks is not None and len(phase_picks[0]) > 0
-    has_snr = snr_values is not None and snr_periods is not None
-    n_panels = 2 if has_snr else 1
+    n_panels = 1
     if has_phase:
         n_panels += 1
 
@@ -126,29 +116,7 @@ def plot_ftan_diagnostic(
     ax.xaxis.set_minor_locator(AutoMinorLocator())
     ax.yaxis.set_minor_locator(AutoMinorLocator())
 
-    # ── Panel 2: SNR vs period ──────────────────────────────────────────
-    if has_snr:
-        ax2 = axes[1]
-        snr_db = 20 * np.log10(np.maximum(snr_values, 1e-6))
-        ax2.plot(snr_periods, snr_db, 'k-', lw=1)
-        ax2.axhline(20 * np.log10(snr_thresh), color='r', ls='--', lw=1,
-                     label=f'SNR thresh = {snr_thresh:.0f} ({20*np.log10(snr_thresh):.1f} dB)')
-        ax2.fill_between(snr_periods, snr_db,
-                         20 * np.log10(snr_thresh),
-                         where=snr_db >= 20 * np.log10(snr_thresh),
-                         color='green', alpha=0.2, label='passes')
-        ax2.fill_between(snr_periods, snr_db,
-                         20 * np.log10(snr_thresh),
-                         where=snr_db < 20 * np.log10(snr_thresh),
-                         color='red', alpha=0.2, label='fails')
-        ax2.set_xlabel('Period (s)')
-        ax2.set_ylabel('SNR (dB)')
-        ax2.set_title('Narrowband SNR', fontsize=10)
-        ax2.legend(fontsize=7)
-        ax2.xaxis.set_minor_locator(AutoMinorLocator())
-        ax2.set_xlim(per[0], per[-1])
-
-    # ── Panel 3: Phase velocity ─────────────────────────────────────────
+    # ── Panel 2: Phase velocity ─────────────────────────────────────────
     if has_phase:
         ax3 = axes[-1]
         pp, pc = phase_picks

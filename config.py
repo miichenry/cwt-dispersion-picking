@@ -2,9 +2,16 @@
 Configuration for the CWT-based group- and phase-velocity dispersion
 picking workflow.
 
-Adapt the paths and parameters below to your project before running.
+Usage:
+    import config as cfg
+    cfg.load_yaml('configs/geonat.yaml')   # override defaults from YAML
+
+All parameters have sensible defaults (GSE project). Call load_yaml()
+before processing to override with project-specific values.
 """
 import os
+import re
+import sys
 
 # ============================================================================
 # PATHS  -- edit these for each project
@@ -36,144 +43,201 @@ STACK_TYPE = 'Allstack_pws'
 # CWT / FTAN PARAMETERS
 # ============================================================================
 
-# Minimum period (s) for the CWT filter bank
 TMIN = 0.1
-
-# Period step (s) for the output grid
 DT_PERIOD = 0.1
-
-# Group-velocity axis (km/s)
 VG_MIN = 0.2
 VG_MAX = 5.0
 DVEL = 0.01
-
-# Average velocity for Tmax = dist/VAVE (km/s)
 VAVE = 3.0
 
 # ============================================================================
 # PICKING PARAMETERS
 # ============================================================================
 
-# Pick methods to run: "argmax", "topology", or both
 PICK_METHODS = ['argmax', 'topology']
-
-# Argmax picker: max jump in velocity bins between adjacent periods
 MAXGAP = 20
-
-# Argmax picker: minimum number of consecutive periods for a valid segment
 MIN_SEG = 5
-
-# Argmax picker: minimum distance/wavelength ratio
 MINLAMBDA = 1.0
-
-# Topology picker: minimum persistence score (0-1)
 TOPOLOGY_LIMIT = 0.3
 
 # ============================================================================
 # SNR PARAMETERS
 # ============================================================================
 
-# Narrowband Gaussian filter bandwidth parameter
 SNR_ALPHA = 5
-
-# Gap between signal end and noise start (in periods of the filter)
 SNR_GAP_PERIODS = 2.0
-
-# Minimum noise window duration (s). SNR is NaN if less is available.
 SNR_MIN_NOISE_S = 10.0
 
 # ============================================================================
 # COMPONENTS AND LAGS
 # ============================================================================
 
-# Components to process from the H5 file
 COMPONENTS = ['ZZ', 'RR', 'RZ', 'ZR', 'TT']
-
-# Lag types: 'sym' (symmetrised), 'pos' (causal), 'neg' (acausal)
 LAG_TYPES = ['pos', 'neg', 'sym']
-
-# Whether to compute geometric-mean component products
 DO_PRODUCTS = True
 
 # ============================================================================
 # PHASE VELOCITY (Bensen et al. 2007)
 # ============================================================================
 
-# Enable phase-velocity measurement
 DO_PHASE = True
-
-# Plausible phase-velocity range (km/s)
 PHASE_C_MIN = 0.3
 PHASE_C_MAX = 3.5
-
-# SNR threshold for group picks entering phase measurement (dB)
 PHASE_SNR_THRESH_DB = 5.0
-
-# Reference curve file (None = no reference on first pass)
-# Set to the path of c_ref.dat after running step0_phase_pass2.py
 PHASE_REF_FILE = None
-
-# Fallback reference curve file (None = single reference only)
-# For lateral contrast (e.g. Rhine Graben), supply a second reference
 PHASE_REF_FALLBACK = None
-
-# Minimum pairs for building the reference curve
 PHASE_REF_MIN_PAIRS = 3
-
-# Apply Hankel finite-distance correction
 DO_HANKEL = True
 
 # ============================================================================
 # QUALITY CONTROL
 # ============================================================================
 
-# Minimum narrowband SNR (linear) to keep a pick
 QC_SNR_MIN = 5.0
-
-# Velocity bounds for QC (km/s)
 QC_VBOUNDS = (0.2, 5.0)
-
-# Far-field criterion for group picks: distance/wavelength range
-# Bensen et al. (2007) recommends 3-10 wavelengths for group velocity
 QC_FARFIELD = (3.0, 10.0)
-
-# Band-edge gate: reject periods within this many CWT rungs of Tmax
 QC_BAND_EDGE_RUNGS = 1
-
-# Phase must be faster than group (c > U)
 QC_PHASE_GT_GROUP = True
-
-# Scale deduplication: keep one phase value per CWT scale
 QC_SCALE_DEDUPE = True
-
-# Phase jump gate (0 = off): max fractional rise of c between CWT periods
 QC_PHASE_JUMP = 0.0
-
-# Phase ridge gate: drop phase pieces on wrong 2pi crest
 QC_PHASE_RIDGE = False
-
-# Arrival-time jump (in periods) that separates wave packets
 QC_PACKET_PERIODS = 1.0
-
-# Export aggregation: max std (km/s) before flagging a period as disagreement
 QC_MAX_STD = 0.2
 
 # ============================================================================
 # DIAGNOSTIC FIGURES
 # ============================================================================
 
-# Generate per-pair FTAN diagnostic plots (detailed multi-panel)
 PLOT_FTAN = True
-
-# Maximum number of figures to generate (0 = unlimited)
 MAX_FIGS = 0
+PLOT_COMPONENTS = None   # list of components to plot, e.g. ['ZZ', 'TT']; None = all
+PLOT_LAGS = None         # list of lags to plot, e.g. ['sym']; None = all
+PLOT_SUMMARY = False     # per-pair multi-component summary figure
 
 # ============================================================================
 # MERGE / HISTOGRAM PARAMETERS
 # ============================================================================
 
-# SNR threshold for the merge step (narrowband Gaussian, linear)
 MERGE_SNR_THRESH = 5.0
-
-# Distance/wavelength ratio threshold
 MERGE_DLAMBDA_THRESH = 1.0
+
+# ============================================================================
+# SLURM (used by run_picking.slurm via create_filelist.sh)
+# ============================================================================
+
+SLURM = {}
+
+
+# ============================================================================
+# YAML loader
+# ============================================================================
+
+# Mapping from YAML key -> module-level variable name
+_YAML_MAP = {
+    'project_root':       'PROJECT_ROOT',
+    'cc_path':            'CC_PATH',
+    'stationxml':         'STATIONXML',
+    'output_root':        'OUTPUT_ROOT',
+    'output_disp':        'OUTPUT_DISP',
+    'output_phase':       'OUTPUT_PHASE',
+    'output_figs':        'OUTPUT_FIGS',
+    'output_merged':      'OUTPUT_MERGED',
+    'network':            'NETWORK',
+    'stack_type':         'STACK_TYPE',
+    'tmin':               'TMIN',
+    'dt_period':          'DT_PERIOD',
+    'vg_min':             'VG_MIN',
+    'vg_max':             'VG_MAX',
+    'dvel':               'DVEL',
+    'vave':               'VAVE',
+    'pick_methods':       'PICK_METHODS',
+    'maxgap':             'MAXGAP',
+    'min_seg':            'MIN_SEG',
+    'minlambda':          'MINLAMBDA',
+    'topology_limit':     'TOPOLOGY_LIMIT',
+    'snr_alpha':          'SNR_ALPHA',
+    'snr_gap_periods':    'SNR_GAP_PERIODS',
+    'snr_min_noise_s':    'SNR_MIN_NOISE_S',
+    'components':         'COMPONENTS',
+    'lag_types':          'LAG_TYPES',
+    'do_products':        'DO_PRODUCTS',
+    'do_phase':           'DO_PHASE',
+    'phase_c_min':        'PHASE_C_MIN',
+    'phase_c_max':        'PHASE_C_MAX',
+    'phase_snr_thresh_db': 'PHASE_SNR_THRESH_DB',
+    'phase_ref_file':     'PHASE_REF_FILE',
+    'phase_ref_fallback': 'PHASE_REF_FALLBACK',
+    'phase_ref_min_pairs': 'PHASE_REF_MIN_PAIRS',
+    'do_hankel':          'DO_HANKEL',
+    'qc_snr_min':         'QC_SNR_MIN',
+    'qc_vbounds':         'QC_VBOUNDS',
+    'qc_farfield':        'QC_FARFIELD',
+    'qc_band_edge_rungs': 'QC_BAND_EDGE_RUNGS',
+    'qc_phase_gt_group':  'QC_PHASE_GT_GROUP',
+    'qc_scale_dedupe':    'QC_SCALE_DEDUPE',
+    'qc_phase_jump':      'QC_PHASE_JUMP',
+    'qc_phase_ridge':     'QC_PHASE_RIDGE',
+    'qc_packet_periods':  'QC_PACKET_PERIODS',
+    'qc_max_std':         'QC_MAX_STD',
+    'plot_ftan':          'PLOT_FTAN',
+    'max_figs':           'MAX_FIGS',
+    'plot_components':    'PLOT_COMPONENTS',
+    'plot_lags':          'PLOT_LAGS',
+    'plot_summary':       'PLOT_SUMMARY',
+    'merge_snr_thresh':   'MERGE_SNR_THRESH',
+    'merge_dlambda_thresh': 'MERGE_DLAMBDA_THRESH',
+    'slurm':              'SLURM',
+}
+
+# Keys whose YAML lists should become tuples
+_TUPLE_KEYS = {'qc_vbounds', 'qc_farfield'}
+
+
+def _resolve_vars(raw, resolved):
+    """Resolve ${var} references in string values."""
+    if not isinstance(raw, str):
+        return raw
+    def _sub(m):
+        ref = m.group(1)
+        return str(resolved.get(ref, m.group(0)))
+    return re.sub(r'\$\{(\w+)\}', _sub, raw)
+
+
+def load_yaml(yaml_path):
+    """Load a YAML config file and overwrite module globals.
+
+    Supports ${output_root} style variable substitution within the YAML.
+    YAML keys map to module globals via _YAML_MAP.
+    """
+    import yaml
+
+    with open(yaml_path) as f:
+        raw = yaml.safe_load(f)
+
+    if raw is None:
+        return
+
+    mod = sys.modules[__name__]
+
+    # First pass: resolve variables in order (paths reference each other)
+    resolved = {}
+    for key in raw:
+        val = raw[key]
+        val = _resolve_vars(val, resolved)
+        resolved[key] = val
+
+    # Second pass: set module globals
+    for key, val in resolved.items():
+        if key in _YAML_MAP:
+            attr = _YAML_MAP[key]
+            # Re-resolve in case of chained references
+            val = _resolve_vars(val, resolved)
+            # Convert lists to tuples where expected
+            if key in _TUPLE_KEYS and isinstance(val, list):
+                val = tuple(val)
+            # Convert 'null' strings to None
+            if val == 'null' or val is None:
+                val = None
+            setattr(mod, attr, val)
+
+    print(f'Config loaded: {yaml_path}')

@@ -1,0 +1,104 @@
+# ============================================================================
+# GEONAT project configuration
+# ============================================================================
+# 36313 station pairs, SS network, pws stacking
+# H5 files: /srv/beegfs/.../GEONAT/data/STACK/phase_only_rma_allstack/
+
+# ── Paths ──────────────────────────────────────────────────────────────────
+project_root: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT
+
+cc_path: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT/data/STACK/phase_only_rma_allstack
+stationxml: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT/geonat_all.xml
+
+output_root: /home/users/h/henrymi/scratch/project/GEONAT/post/picking_CWT
+output_disp: ${output_root}/dispersion_csv
+output_phase: ${output_root}/disp_phase
+output_figs: ${output_root}/ftan_figures
+output_merged: ${output_root}/merged
+
+network: SS
+stack_type: Allstack_pws
+
+# ── CWT / FTAN parameters ─────────────────────────────────────────────────
+tmin: 0.1
+dt_period: 0.1
+vg_min: 0.2
+vg_max: 4.0
+dvel: 0.01
+vave: 3.0
+
+# ── Picking parameters ────────────────────────────────────────────────────
+pick_methods:
+  - argmax
+  - topology
+
+maxgap: 20
+min_seg: 5
+minlambda: 1.0
+topology_limit: 0.3
+
+# ── SNR parameters ────────────────────────────────────────────────────────
+snr_alpha: 5
+snr_gap_periods: 2.0
+snr_min_noise_s: 10.0
+
+# ── Components and lags ──────────────────────────────────────────────────
+components:
+  - ZZ
+  - RR
+  - RZ
+  - ZR
+  - TT
+
+lag_types:
+  - pos
+  - neg
+  - sym
+
+do_products: true
+
+# ── Phase velocity (Bensen et al. 2007) ──────────────────────────────────
+do_phase: true
+phase_c_min: 0.3
+phase_c_max: 3.5
+phase_snr_thresh_db: 5.0
+phase_ref_file: null
+phase_ref_fallback: null
+phase_ref_min_pairs: 3
+do_hankel: true
+
+# ── Quality control ──────────────────────────────────────────────────────
+qc_snr_min: 5.0
+qc_vbounds: [0.2, 5.0]
+qc_farfield: [3.0, 10.0]
+qc_band_edge_rungs: 1
+qc_phase_gt_group: true
+qc_scale_dedupe: true
+qc_phase_jump: 0.0
+qc_phase_ridge: false
+qc_packet_periods: 1.0
+qc_max_std: 0.2
+
+# ── Diagnostic figures ───────────────────────────────────────────────────
+plot_ftan: true
+max_figs: 200
+plot_components:
+  - ZZ
+  - TT
+plot_lags:
+  - sym
+
+# ── Merge / histogram parameters ────────────────────────────────────────
+merge_snr_thresh: 1.0
+merge_dlambda_thresh: 1.0
+
+# ── SLURM ────────────────────────────────────────────────────────────────
+slurm:
+  job_name: cwt_GEONAT
+  partition: public-cpu,public-bigmem
+  cpus_per_task: 2
+  mem_per_cpu: 4G
+  time: "2-00:00:00"
+  files_per_task: 100
+  filelist: h5_filelist.txt
+  conda_env: picking
