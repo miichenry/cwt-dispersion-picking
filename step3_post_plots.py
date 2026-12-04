@@ -2,14 +2,32 @@
 """
 Post-processing diagnostic plots for the CWT dispersion picking workflow.
 
-Produces four types of figures from the merged pick CSV:
-  1. Period-velocity density histograms per component
-  2. Map view of velocity at fixed periods
-  3. All dispersion curves overlaid, colored by distance
-  4. Median + percentile envelope per component
+Reads the merged tables written by step1_merge_picks.py (OUTPUT_MERGED):
+  - CWT_phase_qc_merged.csv : per-pick QC table (single components)
+  - CWT_export_merged.csv   : per-pair export medians (kind, kept)
+  - CWT_snr*_dlambda*.csv   : raw group picks (only source of products
+                              all4, ZZ-ZR, RR-RZ)
+
+Group-velocity figures use QC-passed picks (group_ok == 1, period =
+nominal_period) for single components and the raw group table for product
+components. With --no_qc (or if the QC table is missing) every component
+comes from the raw group table, as in the old step2/step3.
+
+Figures (all in OUTPUT_MERGED):
+  1. histograms_density.png          period-group velocity density per component
+     histograms_ZZ_by_distance.png   ZZ density per inter-station distance quartile
+  2. map_ZZ_group_velocity*.png      raypath maps at fixed periods (needs obspy
+                                     + cartopy + STATIONXML; skipped otherwise)
+  3. curves_overlaid_<comp>.png      per-pair group curves (QC) and export phase
+                                     curves (kept), colored by distance
+  4. median_envelope.png             median + 5/95 percentile: group (left) and
+                                     phase_ok phase velocity + export kept
+                                     medians + reference curve (right)
 
 Usage:
-    python step3_post_plots.py --config configs/geonat.yaml [--tmax 3.0] [merged.csv]
+    python step3_post_plots.py --config configs/geonat.yaml [--tmax 3.0]
+        [--lag sym] [--method argmax|topology|all] [--score_thresh 0]
+        [--no_qc] [--qc_csv F] [--export_csv F] [raw_group.csv]
 """
 
 import argparse
@@ -20,11 +38,22 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.ticker import AutoMinorLocator
-from obspy import read_inventory
-import cartopy.crs as ccrs
-import cartopy.io.img_tiles as cimgt
 
 import config as cfg
+from step1_merge_picks import merged_paths
+from step4_phase_check import read_phase_ref
+
+try:
+    from obspy import read_inventory
+    import cartopy.crs as ccrs
+    import cartopy.io.img_tiles as cimgt
+    HAVE_MAP = True
+except ImportError as _e:
+    HAVE_MAP = False
+    _MAP_IMPORT_ERROR = str(_e)
+
+SINGLE_COMPS = ('ZZ', 'ZR', 'RZ', 'RR', 'TT')
+PRODUCT_COMPS = ('all4', 'ZZ-ZR', 'RR-RZ')
 
 
 # ============================================================================
@@ -48,28 +77,124 @@ def midpoint(lon1, lat1, lon2, lat2):
 
 
 def filter_picks(picks, comp, lag='sym', method='argmax', score_thresh=0.0):
-    """Standard pick filter for a given component."""
+    """Standard pick filter for a given component (method='all' keeps both)."""
     sel = picks[picks.component == comp].copy()
     if 'lag' in sel.columns and comp not in ['all4']:
         sel = sel[sel.lag == lag]
-    if 'pick_method' in sel.columns:
+    if 'pick_method' in sel.columns and method != 'all':
         sel = sel[sel.pick_method == method]
-    if 'score' in sel.columns:
+    if 'score' in sel.columns and score_thresh:
         sel = sel[sel.score >= score_thresh]
     return sel
+
+
+def _read_optional(path, label):
+    if path and os.path.exists(path):
+        df = pd.read_csv(path)
+        print(f'Reading {label}: {path}  ({len(df)} rows)')
+        return df
+    print(f'{label} not found ({path})')
+    return None
+
+
+def build_group_table(raw, qc, use_qc=True):
+    """Unified group-pick table: columns inst_period, group_velocity, ...
+
+    Single components come from the QC table (group_ok == 1, period =
+    nominal_period) when available; product components always come from the
+    raw group table.
+    """
+    parts = []
+    if raw is not None:
+        raw = raw.copy()
+        if 'stasrc' not in raw.columns and 'station1' in raw.columns:
+            raw['stasrc'], raw['starcv'] = raw.station1, raw.station2
+        if use_qc and qc is not None:
+            raw = raw[~raw.component.isin(SINGLE_COMPS)]
+        raw['source'] = 'raw'
+        parts.append(raw)
+    if use_qc and qc is not None:
+        g = qc[qc.group_ok == 1].copy()
+        g['inst_period'] = g['nominal_period']
+        g['stasrc'], g['starcv'] = g.station1, g.station2
+        g['source'] = 'qc'
+        parts.append(g)
+    if not parts:
+        return pd.DataFrame(columns=['inst_period', 'group_velocity',
+                                     'component'])
+    return pd.concat(parts, ignore_index=True, sort=False)
+
+
+def build_phase_table(qc, lag='sym', method='all'):
+    """phase_ok picks from the QC table (raw phase velocity, no Hankel)."""
+    if qc is None:
+        return None
+    ph = qc[qc.phase_ok == 1]
+    if 'lag' in ph.columns:
+        ph = ph[ph.lag == lag]
+    if method != 'all':
+        ph = ph[ph.pick_method == method]
+    return ph
+
+
+def _per_period_stats(per, vel, min_count):
+    """Median / 5th / 95th percentile at each unique period with >= min_count."""
+    per = np.round(np.asarray(per, float), 3)
+    vel = np.asarray(vel, float)
+    T = np.sort(np.unique(per))
+    rows = []
+    for t in T:
+        v = vel[per == t]
+        if len(v) >= min_count:
+            rows.append((t, np.median(v), np.percentile(v, 5),
+                         np.percentile(v, 95)))
+    if not rows:
+        return None
+    return np.array(rows).T
+
+
+def _nan_gaps(x, y, max_step):
+    """Insert NaN where consecutive x jump by more than max_step (line breaks)."""
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    if len(x) < 2:
+        return x, y
+    brk = np.where(np.diff(x) > max_step)[0]
+    return np.insert(x, brk + 1, np.nan), np.insert(y, brk + 1, np.nan)
 
 
 # ============================================================================
 # 1. Density histograms
 # ============================================================================
 
+def _density_panel(ax, fig, per, gv, bins, dmax=None):
+    heatmap, xe, ye = np.histogram2d(per, gv, bins=bins)
+    kw = dict(cmap='nipy_spectral')
+    if dmax:
+        kw.update(vmin=0, vmax=dmax)
+    im = ax.pcolormesh(xe, ye, heatmap.T, **kw)
+    fig.colorbar(im, ax=ax, shrink=0.6, label='# picks')
+
+    # mean +/- 2 std
+    uniq_T = np.unique(per)
+    mean_v = np.array([np.mean(gv[per == t]) for t in uniq_T])
+    std_v = np.array([np.std(gv[per == t]) for t in uniq_T])
+    ax.plot(uniq_T, mean_v, 'w--', lw=1.5)
+    ax.plot(uniq_T, mean_v + 2 * std_v, 'w:', lw=1)
+    ax.plot(uniq_T, mean_v - 2 * std_v, 'w:', lw=1)
+    ax.set(xlim=(xe[0], xe[-1]), ylim=(ye[0], ye[-1]))
+    ax.xaxis.set_minor_locator(AutoMinorLocator())
+    ax.yaxis.set_minor_locator(AutoMinorLocator())
+
+
 def plot_histograms(picks, outdir, tmin, tmax, vmin, vmax, dt, dv,
-                    lag='sym', method='argmax'):
+                    lag='sym', method='argmax', score_thresh=0.0,
+                    src_label=''):
     """Period-velocity density histograms per component."""
     comp_list = ['ZZ', 'ZR', 'RZ', 'RR', 'all4', 'ZZ-ZR', 'RR-RZ', 'TT']
-    # coarsen velocity bins for plotting (avoid horizontal gaps)
-    dv_plot = max(dv, 0.05)
-    bins = [np.arange(tmin, tmax, dt), np.arange(vmin, vmax + dv_plot, dv_plot)]
+    # align bin edges to data resolution (centered on data values to avoid gaps)
+    bins = [np.arange(tmin - dt / 2, tmax + dt, dt),
+            np.arange(vmin - dv / 2, vmax + dv, dv)]
 
     nrows, ncols = 4, 2
     fig, axs = plt.subplots(nrows, ncols, figsize=(12, 14))
@@ -77,39 +202,25 @@ def plot_histograms(picks, outdir, tmin, tmax, vmin, vmax, dt, dv,
     for i, comp in enumerate(comp_list):
         row, col = divmod(i, ncols)
         ax = axs[row, col]
-        sel = filter_picks(picks, comp, lag=lag, method=method)
+        sel = filter_picks(picks, comp, lag=lag, method=method,
+                           score_thresh=score_thresh)
 
         if len(sel) == 0:
             ax.text(0.5, 0.5, f'{comp}\nNo picks', transform=ax.transAxes,
                     ha='center', va='center')
             continue
 
-        per = sel.inst_period.values
-        gv = sel.group_velocity.values
-        heatmap, xe, ye = np.histogram2d(per, gv, bins=bins)
-        # trim first bin
-        heatmap, xe, ye = heatmap[1:, 1:], xe[1:], ye[1:]
-        extent = [xe[0], xe[-1], ye[0], ye[-1]]
-
-        im = ax.imshow(heatmap.T, extent=extent, origin='lower',
-                       cmap='nipy_spectral', aspect='auto')
-        fig.colorbar(im, ax=ax, shrink=0.6, label='# picks')
-
-        # mean +/- 2 std
-        uniq_T = np.unique(per)
-        mean_v = np.array([np.mean(gv[per == t]) for t in uniq_T])
-        std_v = np.array([np.std(gv[per == t]) for t in uniq_T])
-        ax.plot(uniq_T, mean_v, 'w--', lw=1.5)
-        ax.plot(uniq_T, mean_v + 2 * std_v, 'w:', lw=1)
-        ax.plot(uniq_T, mean_v - 2 * std_v, 'w:', lw=1)
-
-        ax.set(xlim=(xe[0], xe[-1]), ylim=(ye[0], ye[-1]))
-        ax.text(0.03, 0.95, comp, transform=ax.transAxes, fontsize=11,
+        _density_panel(ax, fig, sel.inst_period.values,
+                       sel.group_velocity.values, bins)
+        src = sel.source.iloc[0] if 'source' in sel.columns else ''
+        ax.text(0.03, 0.95, f'{comp}  ({src}, n={len(sel)})',
+                transform=ax.transAxes, fontsize=10,
                 fontweight='bold', va='top', backgroundcolor='w')
         ax.set_xlabel('Period (s)')
         ax.set_ylabel('Group velocity (km/s)')
 
-    fig.suptitle(f'Pick density  ({method}, lag={lag})',
+    sc = f', score>={score_thresh:g}' if score_thresh else ''
+    fig.suptitle(f'Pick density  ({method}, lag={lag}{sc}){src_label}',
                  fontsize=13, fontweight='bold')
     fig.tight_layout()
     out = os.path.join(outdir, 'histograms_density.png')
@@ -118,8 +229,9 @@ def plot_histograms(picks, outdir, tmin, tmax, vmin, vmax, dt, dv,
     print(f'Saved: {out}')
 
     # Distance-binned ZZ
-    zz = filter_picks(picks, 'ZZ', lag=lag, method=method)
-    if 'distance' in zz.columns and len(zz) > 100:
+    zz = filter_picks(picks, 'ZZ', lag=lag, method=method,
+                      score_thresh=score_thresh)
+    if 'distance' in zz.columns and len(zz) > 0:
         quartiles = zz.distance.quantile([0, 0.25, 0.5, 0.75, 1.0]).values
         fig2, axs2 = plt.subplots(2, 2, figsize=(12, 8))
         for iq in range(4):
@@ -128,17 +240,13 @@ def plot_histograms(picks, outdir, tmin, tmax, vmin, vmax, dt, dv,
             sub = zz[(zz.distance >= dlo) & (zz.distance <= dhi)]
             ax = axs2[row, col]
             if len(sub) > 0:
-                hm, xe, ye = np.histogram2d(
-                    sub.inst_period.values, sub.group_velocity.values, bins=bins)
-                hm, xe, ye = hm[1:, 1:], xe[1:], ye[1:]
-                im = ax.imshow(hm.T, extent=[xe[0], xe[-1], ye[0], ye[-1]],
-                               origin='lower', cmap='nipy_spectral', aspect='auto')
-                fig2.colorbar(im, ax=ax, shrink=0.6, label='# picks')
+                _density_panel(ax, fig2, sub.inst_period.values,
+                               sub.group_velocity.values, bins)
             ax.set_title(f'd = {dlo:.1f}-{dhi:.1f} km  (n={len(sub)})')
             ax.set_xlabel('Period (s)')
             ax.set_ylabel('Group velocity (km/s)')
-        fig2.suptitle('ZZ picks by distance quartile', fontsize=13,
-                       fontweight='bold')
+        fig2.suptitle(f'ZZ picks by distance quartile  ({method}, lag={lag})'
+                      f'{src_label}', fontsize=13, fontweight='bold')
         fig2.tight_layout()
         out2 = os.path.join(outdir, 'histograms_ZZ_by_distance.png')
         fig2.savefig(out2, dpi=200, bbox_inches='tight')
@@ -355,63 +463,96 @@ def plot_map_view(picks, coords, outdir, periods, comp='ZZ',
     print(f'Saved: {out2}')
 
 
+
 # ============================================================================
 # 3. All curves overlaid, colored by distance
 # ============================================================================
 
+def _pair_column(sel):
+    if 'pair' in sel.columns:
+        return sel
+    sel = sel.copy()
+    if 'stasrc' in sel.columns and 'starcv' in sel.columns:
+        sel['pair'] = sel.stasrc + '_' + sel.starcv
+    else:
+        sel['pair'] = 'unknown'
+    return sel
+
+
+def _draw_pair_curves(ax, sel, xcol, ycol, cmap, norm, pairs, max_step):
+    for p, sub in sel[sel.pair.isin(pairs)].groupby('pair'):
+        sub = sub.sort_values(xcol)
+        d = sub.distance.iloc[0] if 'distance' in sub.columns else 0
+        x, y = _nan_gaps(sub[xcol].values, sub[ycol].values, max_step)
+        ax.plot(x, y, color=cmap(norm(d)), lw=0.4, alpha=0.5)
+
+
 def plot_curves_overlaid(picks, outdir, comps=('ZZ', 'TT'),
-                         lag='sym', method='argmax', max_curves=5000):
-    """All dispersion curves on one plot per component, colored by distance."""
+                         lag='sym', method='argmax', score_thresh=0.0,
+                         export=None, max_curves=5000):
+    """Per-pair dispersion curves, colored by distance.
+
+    Left: group picks (QC-passed for single components). Right, if the merged
+    export table is given: kept phase-velocity export curves (Hankel-corrected
+    medians, the inversion input) for the same component and lag.
+    """
+    rng = np.random.default_rng(0)
+    cmap = plt.cm.viridis
     for comp in comps:
-        sel = filter_picks(picks, comp, lag=lag, method=method)
-        if len(sel) == 0:
+        sel = _pair_column(filter_picks(picks, comp, lag=lag, method=method,
+                                        score_thresh=score_thresh))
+        ph = None
+        if export is not None:
+            ph = export[(export.kind == 'phase') & (export.kept == 1) &
+                        (export.component == comp) & (export.lag == lag)]
+        if len(sel) == 0 and (ph is None or len(ph) == 0):
             continue
 
-        # group by pair
-        if 'stasrc' not in sel.columns or 'starcv' not in sel.columns:
-            sel['pair'] = 'unknown'
-        else:
-            sel['pair'] = sel.stasrc + '_' + sel.starcv
-
-        pairs = sel.pair.unique()
-        if len(pairs) > max_curves:
-            pairs = np.random.choice(pairs, max_curves, replace=False)
-
-        fig, ax = plt.subplots(figsize=(10, 6))
-
-        # collect distances for colormap
-        pair_dist = {}
-        for p in pairs:
-            sub = sel[sel.pair == p]
-            if 'distance' in sub.columns:
-                pair_dist[p] = sub.distance.iloc[0]
-            else:
-                pair_dist[p] = 0
-
-        dists = np.array([pair_dist[p] for p in pairs])
-        if dists.max() > dists.min():
+        dists = pd.concat([sel.distance if 'distance' in sel else pd.Series(dtype=float),
+                           ph.distance if ph is not None else pd.Series(dtype=float)])
+        if len(dists) and dists.max() > dists.min():
             norm = plt.Normalize(dists.min(), dists.max())
         else:
             norm = plt.Normalize(0, 1)
-        cmap = plt.cm.viridis
 
-        for p in pairs:
-            sub = sel[sel.pair == p].sort_values('inst_period')
-            d = pair_dist[p]
-            ax.plot(sub.inst_period, sub.group_velocity,
-                    color=cmap(norm(d)), lw=0.3, alpha=0.4)
+        ncol = 2 if ph is not None else 1
+        fig, axs = plt.subplots(1, ncol, figsize=(8 * ncol, 6), squeeze=False,
+                                sharey=True)
+        axs = axs[0]
 
+        pairs = sel.pair.unique()
+        if len(pairs) > max_curves:
+            pairs = rng.choice(pairs, max_curves, replace=False)
+        _draw_pair_curves(axs[0], sel, 'inst_period', 'group_velocity',
+                          cmap, norm, pairs, 1.5 * cfg.DT_PERIOD)
+        src = sel.source.iloc[0] if ('source' in sel.columns and len(sel)) else 'raw'
+        axs[0].set_title(f'{comp} group ({src}, {method}, lag={lag})  -- '
+                         f'{len(pairs)} pairs', fontsize=11)
+        axs[0].set_ylabel('Velocity (km/s)')
+
+        if ph is not None:
+            ppairs = ph.pair.unique()
+            if len(ppairs) > max_curves:
+                ppairs = rng.choice(ppairs, max_curves, replace=False)
+            # break the line where a kept period is missing (ratio step)
+            _draw_pair_curves(axs[1], ph.assign(logT=np.log(ph.period)),
+                              'logT', 'velocity', cmap, norm, ppairs, 0.15)
+            axs[1].set_title(f'{comp} phase, export kept  -- '
+                             f'{len(ppairs)} pairs', fontsize=11)
+            # x is log period: relabel ticks in seconds
+            ticks = [t for t in (0.2, 0.3, 0.5, 1, 2, 3, 5, 10)
+                     if ph.period.min() * 0.8 <= t <= ph.period.max() * 1.25]
+            axs[1].set_xticks(np.log(ticks))
+            axs[1].set_xticklabels([f'{t:g}' for t in ticks])
+
+        for ax in axs:
+            ax.set_xlabel('Period (s)')
+            ax.yaxis.set_minor_locator(AutoMinorLocator())
+        axs[0].xaxis.set_minor_locator(AutoMinorLocator())
         sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
-        fig.colorbar(sm, ax=ax, label='Distance (km)', shrink=0.8)
+        sm.set_array([])
+        fig.colorbar(sm, ax=list(axs), label='Distance (km)', shrink=0.9)
 
-        ax.set_xlabel('Period (s)')
-        ax.set_ylabel('Group velocity (km/s)')
-        ax.set_title(f'{comp}  ({method}, lag={lag})  '
-                     f'{len(pairs)} pairs', fontsize=12)
-        ax.xaxis.set_minor_locator(AutoMinorLocator())
-        ax.yaxis.set_minor_locator(AutoMinorLocator())
-
-        fig.tight_layout()
         out = os.path.join(outdir, f'curves_overlaid_{comp}.png')
         fig.savefig(out, dpi=200, bbox_inches='tight')
         plt.close(fig)
@@ -423,41 +564,76 @@ def plot_curves_overlaid(picks, outdir, comps=('ZZ', 'TT'),
 # ============================================================================
 
 def plot_median_envelope(picks, outdir, comps=('ZZ', 'RR', 'TT', 'ZZ-ZR', 'RR-RZ'),
-                         lag='sym', method='argmax'):
-    """Median curve with 5th/95th percentile shading, all components together."""
-    fig, ax = plt.subplots(figsize=(10, 6))
-    colors = plt.cm.tab10(np.linspace(0, 1, len(comps)))
+                         lag='sym', method='argmax', score_thresh=0.0,
+                         phase=None, export=None, ref=None, min_count=10):
+    """Median curve with 5th/95th percentile shading, all components together.
 
-    for comp, color in zip(comps, colors):
-        sel = filter_picks(picks, comp, lag=lag, method=method)
-        if len(sel) == 0:
+    Left: group velocity. Right (if phase picks or export given): phase_ok
+    phase velocity (raw) median + 5/95 band per component, median of the
+    kept export phase rows (Hankel-corrected, circles) and the reference
+    curve (black dashed).
+    """
+    have_phase = phase is not None or export is not None
+    ncol = 2 if have_phase else 1
+    fig, axs = plt.subplots(1, ncol, figsize=(10 if ncol == 1 else 16, 6),
+                            squeeze=False, sharey=True)
+    axs = axs[0]
+    colors = dict(zip(comps, plt.cm.tab10(np.arange(len(comps)) % 10)))
+
+    ax = axs[0]
+    for comp in comps:
+        sel = filter_picks(picks, comp, lag=lag, method=method,
+                           score_thresh=score_thresh)
+        st = _per_period_stats(sel.inst_period, sel.group_velocity, min_count)
+        if st is None:
             continue
-
-        per = sel.inst_period.values
-        gv = sel.group_velocity.values
-        uniq_T = np.sort(np.unique(per))
-
-        median_v = np.array([np.median(gv[per == t]) for t in uniq_T])
-        p5 = np.array([np.percentile(gv[per == t], 5) for t in uniq_T])
-        p95 = np.array([np.percentile(gv[per == t], 95) for t in uniq_T])
-        count = np.array([np.sum(per == t) for t in uniq_T])
-
-        # only show periods with enough picks
-        ok = count >= 10
-        if not ok.any():
-            continue
-
-        ax.plot(uniq_T[ok], median_v[ok], color=color, lw=2, label=comp)
-        ax.fill_between(uniq_T[ok], p5[ok], p95[ok],
-                        color=color, alpha=0.15)
-
-    ax.set_xlabel('Period (s)')
-    ax.set_ylabel('Group velocity (km/s)')
-    ax.set_title(f'Median + 5th/95th percentile  ({method}, lag={lag})',
+        T, med, p5, p95 = st
+        ax.plot(T, med, color=colors[comp], lw=2, label=comp)
+        ax.fill_between(T, p5, p95, color=colors[comp], alpha=0.15)
+    ax.set_ylabel('Velocity (km/s)')
+    ax.set_title(f'Group: median + 5th/95th pct  ({method}, lag={lag})',
                  fontsize=12)
-    ax.legend(fontsize=9)
-    ax.xaxis.set_minor_locator(AutoMinorLocator())
-    ax.yaxis.set_minor_locator(AutoMinorLocator())
+
+    if have_phase:
+        ax = axs[1]
+        for comp in comps:
+            if comp not in SINGLE_COMPS:
+                continue
+            if phase is not None:
+                sel = phase[phase.component == comp]
+                st = _per_period_stats(sel.period, sel.phase_velocity,
+                                       min_count)
+                if st is not None:
+                    T, med, p5, p95 = st
+                    ax.plot(T, med, color=colors[comp], lw=2,
+                            label=f'{comp} picks (phase_ok)')
+                    ax.fill_between(T, p5, p95, color=colors[comp],
+                                    alpha=0.15)
+            if export is not None:
+                ex = export[(export.kind == 'phase') & (export.kept == 1) &
+                            (export.component == comp) &
+                            (export.lag == lag)]
+                st = _per_period_stats(ex.period, ex.velocity,
+                                       max(1, min_count // 2))
+                if st is not None:
+                    T, med, _, _ = st
+                    ax.plot(T, med, 'o', color=colors[comp], ms=4, mfc='none',
+                            label=f'{comp} export kept')
+        if ref is not None:
+            # keep the data's period range: the reference may span more
+            xlim = ax.get_xlim() if ax.has_data() else None
+            ax.plot(ref[0], ref[1], 'k--', lw=1.2, label='reference')
+            if xlim is not None:
+                ax.set_xlim(xlim)
+        ax.set_title(f'Phase: median + 5th/95th pct  (lag={lag})',
+                     fontsize=12)
+
+    for ax in axs:
+        ax.set_xlabel('Period (s)')
+        if ax.get_legend_handles_labels()[0]:
+            ax.legend(fontsize=8)
+        ax.xaxis.set_minor_locator(AutoMinorLocator())
+        ax.yaxis.set_minor_locator(AutoMinorLocator())
 
     fig.tight_layout()
     out = os.path.join(outdir, 'median_envelope.png')
@@ -474,13 +650,23 @@ def main():
     parser = argparse.ArgumentParser(
         description='Post-processing diagnostic plots')
     parser.add_argument('csv_file', nargs='?', default=None,
-                        help='Merged CSV file (default: from config)')
+                        help='Merged raw group CSV (default: from config)')
     parser.add_argument('--config', default=None,
                         help='Path to YAML config file')
+    parser.add_argument('--qc_csv', default=None,
+                        help='Merged per-pick QC CSV (default: from config)')
+    parser.add_argument('--export_csv', default=None,
+                        help='Merged export CSV (default: from config)')
+    parser.add_argument('--no_qc', action='store_true',
+                        help='Use raw group picks for all components')
     parser.add_argument('--tmax', type=float, default=None,
                         help='Maximum period to plot')
     parser.add_argument('--lag', default='sym')
-    parser.add_argument('--method', default='argmax')
+    parser.add_argument('--method', '--pick_method', dest='method',
+                        default='argmax',
+                        help="argmax | topology | all (default argmax)")
+    parser.add_argument('--score_thresh', type=float, default=0.0,
+                        help='Minimum pick score for group plots (default 0)')
     parser.add_argument('--map_periods', type=float, nargs='+',
                         default=None,
                         help='Periods for map view (default: auto)')
@@ -489,21 +675,29 @@ def main():
     if args.config:
         cfg.load_yaml(args.config)
 
-    # Load merged CSV
-    if args.csv_file:
-        csv_path = args.csv_file
-    else:
-        csv_path = os.path.join(
-            cfg.OUTPUT_MERGED,
-            f'CWT_snr{cfg.MERGE_SNR_THRESH}_dlambda{cfg.MERGE_DLAMBDA_THRESH}.csv')
+    paths = merged_paths()
+    raw = _read_optional(args.csv_file or paths['group'], 'raw group picks')
+    qc = _read_optional(args.qc_csv or paths['phase_qc'], 'QC pick table')
+    export = _read_optional(args.export_csv or paths['export'], 'export table')
+    if raw is None and qc is None:
+        raise SystemExit('No merged group or QC table found -- run step1 first')
 
-    print(f'Reading: {csv_path}')
-    picks = pd.read_csv(csv_path)
-    print(f'Total picks: {len(picks)}')
+    use_qc = (qc is not None) and not args.no_qc
+    picks = build_group_table(raw, qc, use_qc=use_qc)
+    src_label = ('  [single comps: QC group_ok; products: raw]' if use_qc
+                 else '  [raw group picks]')
+    print(f'Group picks for plotting: {len(picks)}{src_label}')
+    phase = build_phase_table(qc, lag=args.lag) if qc is not None else None
 
     if args.tmax:
         picks = picks[picks.inst_period <= args.tmax]
-        print(f'After tmax={args.tmax}: {len(picks)} picks')
+        if phase is not None:
+            phase = phase[phase.period <= args.tmax]
+        if export is not None:
+            export = export[export.period <= args.tmax]
+        print(f'After tmax={args.tmax}: {len(picks)} group picks')
+    if len(picks) == 0:
+        raise SystemExit('No group picks to plot')
 
     outdir = cfg.OUTPUT_MERGED
     os.makedirs(outdir, exist_ok=True)
@@ -513,16 +707,30 @@ def main():
     vmin = cfg.VG_MIN
     vmax = cfg.VG_MAX
 
+    ref = None
+    if cfg.PHASE_REF_FILE and os.path.exists(cfg.PHASE_REF_FILE):
+        try:
+            ref = read_phase_ref(cfg.PHASE_REF_FILE)
+            if args.tmax:
+                keep = ref[0] <= args.tmax
+                ref = ref[:, keep]
+        except Exception as e:
+            print(f'Could not read reference curve: {e}')
+
     # 1. Density histograms
     print('\n--- Density histograms ---')
     plot_histograms(picks, outdir, tmin, tmax, vmin, vmax,
                     dt=cfg.DT_PERIOD, dv=cfg.DVEL,
-                    lag=args.lag, method=args.method)
+                    lag=args.lag, method=args.method,
+                    score_thresh=args.score_thresh, src_label=src_label)
 
     # 2. Map view
     print('\n--- Map view ---')
     coords = {}
-    if cfg.STATIONXML and os.path.exists(cfg.STATIONXML):
+    if not HAVE_MAP:
+        print(f'obspy/cartopy not available ({_MAP_IMPORT_ERROR}) '
+              '-- skipping map view')
+    elif cfg.STATIONXML and os.path.exists(cfg.STATIONXML):
         try:
             coords = load_station_coords(cfg.STATIONXML)
             print(f'Loaded {len(coords)} station coordinates')
@@ -530,7 +738,6 @@ def main():
             print(f'Could not read stationxml: {e}')
 
     if coords:
-        # auto-select periods: 4 evenly spaced within the data range
         if args.map_periods:
             map_T = args.map_periods
         else:
@@ -540,19 +747,22 @@ def main():
         plot_map_view(picks, coords, outdir, map_T, comp='ZZ',
                       lag=args.lag, method=args.method,
                       vel_col='group_velocity')
-    else:
+    elif HAVE_MAP:
         print('No station coordinates -- skipping map view')
 
     # 3. Curves overlaid
     print('\n--- Curves overlaid ---')
     plot_curves_overlaid(picks, outdir, comps=('ZZ', 'TT'),
-                         lag=args.lag, method=args.method)
+                         lag=args.lag, method=args.method,
+                         score_thresh=args.score_thresh, export=export)
 
     # 4. Median + percentile envelope
     print('\n--- Median + percentile envelope ---')
     plot_median_envelope(picks, outdir,
                          comps=('ZZ', 'RR', 'TT', 'ZZ-ZR', 'RR-RZ'),
-                         lag=args.lag, method=args.method)
+                         lag=args.lag, method=args.method,
+                         score_thresh=args.score_thresh,
+                         phase=phase, export=export, ref=ref)
 
     print('\nDone.')
 

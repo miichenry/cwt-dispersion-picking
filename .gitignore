@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+outslurm/
+h5_filelist.txt
+.DS_Store

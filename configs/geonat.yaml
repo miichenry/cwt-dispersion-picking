@@ -13,17 +13,19 @@ stationxml: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT/geonat_all.xml
 output_root: /home/users/h/henrymi/scratch/project/GEONAT/post/picking_CWT
 output_disp: ${output_root}/dispersion_csv
 output_phase: ${output_root}/disp_phase
+output_export: ${output_root}/export
 output_figs: ${output_root}/ftan_figures
 output_merged: ${output_root}/merged
 
 network: SS
-stack_type: Allstack_pws
+stack_type: Allstack_pws              # group velocity (FTAN, picks, SNR)
+phase_stack_type: Allstack_linear     # phase velocity measured on this stack
 
 # ── CWT / FTAN parameters ─────────────────────────────────────────────────
 tmin: 0.1
 dt_period: 0.1
 vg_min: 0.2
-vg_max: 4.0
+vg_max: 5.0
 dvel: 0.01
 vave: 3.0
 
@@ -35,7 +37,7 @@ pick_methods:
 maxgap: 20
 min_seg: 5
 minlambda: 1.0
-topology_limit: 0.3
+topology_limit: 0.6
 
 # ── SNR parameters ────────────────────────────────────────────────────────
 snr_alpha: 5
@@ -62,7 +64,11 @@ do_phase: true
 phase_c_min: 0.3
 phase_c_max: 3.5
 phase_snr_thresh_db: 5.0
-phase_ref_file: null
+# Haute-Sorne network reference (VSG mode-separated stack), 0.65-4.9 s.
+# Only chooses the cycle N, one per continuous pick segment: a segment
+# overlapping 0.65-4.9 s is resolved over its full length; a segment
+# entirely outside that range gets NaN phase velocity.
+phase_ref_file: /home/users/h/henrymi/cwt-dispersion-picking/refs/ref_rayleigh_fundamental_phase_hautesorne.txt
 phase_ref_fallback: null
 phase_ref_min_pairs: 3
 do_hankel: true
@@ -70,7 +76,7 @@ do_hankel: true
 # ── Quality control ──────────────────────────────────────────────────────
 qc_snr_min: 5.0
 qc_vbounds: [0.2, 5.0]
-qc_farfield: [3.0, 10.0]
+qc_farfield: [2.0, 10.0]
 qc_band_edge_rungs: 1
 qc_phase_gt_group: true
 qc_scale_dedupe: true
@@ -78,6 +84,15 @@ qc_phase_jump: 0.0
 qc_phase_ridge: false
 qc_packet_periods: 1.0
 qc_max_std: 0.2
+
+# ── Export (Haute-Sorne recipe) ──────────────────────────────────────────
+export_phase_vbounds: [0.2, 4.5]
+export_group_vbounds: [0.2, 3.6]
+export_phase_ff_min: 1.5
+export_band_phase: null
+export_band_group: null
+phase_bounds_file: null
+group_bounds_file: null
 
 # ── Diagnostic figures ───────────────────────────────────────────────────
 plot_ftan: true

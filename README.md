@@ -28,9 +28,9 @@ Phase-velocity measurement at the group arrival, with cycle-count resolution:
 
 2. **Cycle resolution** -- The wavenumber-distance product k*r = omega * dist/U - phi + pi/4 + 2*pi*N is unwrapped along frequency using group slowness as predictor. One integer N per continuous segment is chosen by minimising misfit to a reference curve. Supports a fallback reference for lateral contrast (e.g. Rhine Graben).
 
-3. **Two-pass workflow** -- Pass 1 runs without a reference (or with a user-supplied one). After all pairs finish, `step0_phase_pass2.py` builds a median reference from pass-1 results for a second pass.
+3. **Reference curve** -- The cycle choice needs a model reference c(T) (`phase_ref_file`, two-column period/c text or CSV); without one every phase velocity is NaN. Phase is measured for both argmax and topology picks. Optionally, `step0_phase_pass2.py` builds a data-driven median reference from the QC-passed pass-1 picks for a second pass.
 
-4. **Hankel correction** -- The far-field pi/4 approximation is corrected for finite kr via fixed-point iteration on the exact Hankel function H_0^(2)(kr). Correction is about +0.26% at 1.1 wavelengths.
+4. **Hankel correction** -- The far-field pi/4 approximation is corrected for finite kr via fixed-point iteration on the exact Hankel function H_0^(2)(kr). It lowers c by about 0.26% at 1.1 wavelengths (0.14% at 1.5, 0.04% at 3).
 
 ### Quality control
 
@@ -72,11 +72,14 @@ Each station pair produces detailed multi-panel figures showing:
 | `quality_control.py` | Full QC pipeline (8 gates) and export aggregation (median per CWT period) |
 | `plotting.py` | Detailed diagnostic FTAN figure generation |
 | `pick_dispersion.py` | Main per-pair script: read H5, CWT, pick, COI filter, phase, QC, export, plot |
-| `step0_phase_pass2.py` | Build median reference curve from pass 1, prepare pass 2 |
+| `step0_phase_pass2.py` | Phase reference curves: `--from-group` (first guess from group picks) or median of QC-passed pass-1 phase (pass 2) |
 | `step1_merge_picks.py` | Merge per-pair CSVs into one table with QC |
-| `step2_plot_histograms.py` | Pick-density histograms per component |
-| `create_filelist.sh` | Generate H5 file list for SLURM |
+| `step3_post_plots.py` | Density histograms, ray-path maps, overlaid curves, group + phase median envelopes |
+| `step4_phase_check.py` | Cycle-skip check: phase velocity vs distance with the N=±1, ±2 branches |
+| `refs/` | Reference phase-velocity curves (Haute-Sorne) |
+| `create_filelist.sh` | Write the H5 file list from the YAML and print/submit the sbatch command (`slurm:` block) |
 | `run_picking.slurm` | SLURM array job script |
+| `run_post_plots.slurm` | step1 → step3 → step4 |
 
 ## Quick start
 
@@ -92,6 +95,7 @@ stationxml: /path/to/stations.xml
 output_root: ${project_root}/post/picking_CWT
 output_disp: ${output_root}/dispersion_csv
 output_phase: ${output_root}/disp_phase
+output_export: ${output_root}/export
 output_figs: ${output_root}/ftan_figures
 output_merged: ${output_root}/merged
 
@@ -102,44 +106,59 @@ do_phase: true
 
 The `${var}` syntax references other YAML keys. All parameters in `config.py` have defaults; the YAML only needs to override what differs.
 
-### 2. Generate file list
+Group velocity is picked on `stack_type` (e.g. `Allstack_pws`); phase velocity is measured on `phase_stack_type` (default `Allstack_linear`) at those group picks, because phase-weighted stacking distorts the phase.
+
+### 2. File list and submission
 
 ```bash
-bash create_filelist.sh configs/geonat.yaml
+bash create_filelist.sh configs/geonat.yaml            # dry run: list + printed sbatch command
+bash create_filelist.sh configs/geonat.yaml --submit   # submit
 ```
 
-### 3. Submit picking (pass 1)
+Array size, resources and conda env come from the YAML `slurm:` block. Run it with a python that has PyYAML (e.g. after `source activate picking`).
 
-```bash
-sbatch run_picking.slurm configs/geonat.yaml
-```
+### 3. Picking (needs `phase_ref_file`)
 
 Output:
 - `dispersion_csv/` -- raw group-velocity picks (one CSV per pair)
-- `disp_phase/` -- raw phase-velocity picks (one CSV per pair)
+- `disp_phase/` -- every pick (argmax + topology) with raw phase velocity and its QC verdict: `group_ok`, `phase_ok`, `group_killer`/`phase_killer` (one CSV per pair)
+- `export/` -- exported phase and group curves, one median per CWT period (Haute-Sorne recipe: QC-passed picks, Hankel correction, export velocity bounds, `max_std` branch check, `export_phase_ff_min` wavelengths, optional k3 bounds JSONs and `in_arm_band` flag); `kept=0` rows carry the `dropped_by` reason
 - `ftan_figures/` -- diagnostic FTAN + SNR + phase figures
 
-### 4. Phase pass 2
+### 4. Reference curves
+
+The reference only chooses the 2π cycle count. Without a model, build a first guess from existing group picks:
 
 ```bash
-python step0_phase_pass2.py --config configs/geonat.yaml
+python step0_phase_pass2.py --config configs/geonat.yaml --from-group [--ratio 1.25]
 ```
 
-Builds `c_ref.dat`, then set `phase_ref_file` in the YAML and re-run.
+This writes `c_ref_from_group.dat`: the median ZZ group curve integrated to phase (k = k0 + ∫dω/U), anchored at the longest period with c = ratio·U. An anchor error shifts k by the same amount at every period, so the curve stays valid as a cycle reference for paths r < π/|Δk0|.
+
+After a run, refine it (pass 2) from the QC-passed phase picks:
+
+```bash
+python step0_phase_pass2.py --config configs/geonat.yaml   # writes c_ref.dat
+```
+
+Set `phase_ref_file` to the new curve and re-run.
 
 For lateral contrast, also set `phase_ref_fallback` to a second reference curve.
 
-### 5. Merge picks
+### 5. Merge, plot, check (`sbatch run_post_plots.slurm configs/geonat.yaml`)
 
 ```bash
 python step1_merge_picks.py --config configs/geonat.yaml
+python step3_post_plots.py  --config configs/geonat.yaml [--tmax 3.0]
+python step4_phase_check.py --config configs/geonat.yaml [--periods 1 2 3 4]
 ```
 
-### 6. Plot histograms
+step1 writes to `merged/`:
+- `CWT_export_merged.csv` -- all exported curves (the inversion input; filter `kept == 1`)
+- `CWT_phase_qc_merged.csv` -- every pick with phase velocity and QC verdict
+- `CWT_snr*_dlambda*.csv` -- raw group picks, including the component products
 
-```bash
-python step2_plot_histograms.py --config configs/geonat.yaml [--tmax 3.0]
-```
+step3 draws the density histograms, maps, overlaid curves and median envelopes (group from QC-passed picks, plus phase). step4 plots phase velocity against distance at fixed periods with the cycle-skip branches c_N = 1/(1/c0 ± N·T/r): points on those curves mean the reference chose the wrong cycle.
 
 ## Dependencies
 

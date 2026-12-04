@@ -30,14 +30,20 @@ STATIONXML = os.path.join(PROJECT_ROOT, 'metadata/SS_GSE_all_stations.xml')
 OUTPUT_ROOT = os.path.join(PROJECT_ROOT, 'post/picking_CWT')
 OUTPUT_DISP = os.path.join(OUTPUT_ROOT, 'dispersion_csv')
 OUTPUT_PHASE = os.path.join(OUTPUT_ROOT, 'disp_phase')
+OUTPUT_EXPORT = os.path.join(OUTPUT_ROOT, 'export')
 OUTPUT_FIGS = os.path.join(OUTPUT_ROOT, 'ftan_figures')
 OUTPUT_MERGED = os.path.join(OUTPUT_ROOT, 'merged')
 
 # Network code used in filenames (e.g. "SS.19237_SS.24184.h5")
 NETWORK = 'SS'
 
-# Stack type inside the H5 file (key under AuxiliaryData/)
+# Stack type inside the H5 file (key under AuxiliaryData/) used for the
+# group-velocity FTAN image, picks and SNR
 STACK_TYPE = 'Allstack_pws'
+
+# Stack whose trace the phase velocity is measured on (at the group picks).
+# PWS distorts phase, so the linear stack is used by default.
+PHASE_STACK_TYPE = 'Allstack_linear'
 
 # ============================================================================
 # CWT / FTAN PARAMETERS
@@ -58,7 +64,7 @@ PICK_METHODS = ['argmax', 'topology']
 MAXGAP = 20
 MIN_SEG = 5
 MINLAMBDA = 1.0
-TOPOLOGY_LIMIT = 0.3
+TOPOLOGY_LIMIT = 0.6
 
 # ============================================================================
 # SNR PARAMETERS
@@ -84,6 +90,9 @@ DO_PHASE = True
 PHASE_C_MIN = 0.3
 PHASE_C_MAX = 3.5
 PHASE_SNR_THRESH_DB = 5.0
+# Model reference c(T): CSV with period,phase_velocity columns or a
+# two-column text file (period, c). Required for phase velocity: without
+# it the 2*pi cycle cannot be resolved and every phase value is NaN.
 PHASE_REF_FILE = None
 PHASE_REF_FALLBACK = None
 PHASE_REF_MIN_PAIRS = 3
@@ -103,6 +112,18 @@ QC_PHASE_JUMP = 0.0
 QC_PHASE_RIDGE = False
 QC_PACKET_PERIODS = 1.0
 QC_MAX_STD = 0.2
+
+# ============================================================================
+# EXPORT (one value per CWT period; Haute-Sorne production recipe)
+# ============================================================================
+
+EXPORT_PHASE_VBOUNDS = (0.2, 4.5)
+EXPORT_GROUP_VBOUNDS = (0.2, 3.6)
+EXPORT_PHASE_FF_MIN = None    # min phase wavelengths dist/(c*T); Haute-Sorne 1.5
+EXPORT_BAND_PHASE = None      # (Tmin, Tmax) flagged in_arm_band; None = off
+EXPORT_BAND_GROUP = None
+PHASE_BOUNDS_FILE = None      # k3 bounds JSON (pick_vbounds.py), phase
+GROUP_BOUNDS_FILE = None      # k3 bounds JSON, group
 
 # ============================================================================
 # DIAGNOSTIC FIGURES
@@ -140,10 +161,12 @@ _YAML_MAP = {
     'output_root':        'OUTPUT_ROOT',
     'output_disp':        'OUTPUT_DISP',
     'output_phase':       'OUTPUT_PHASE',
+    'output_export':      'OUTPUT_EXPORT',
     'output_figs':        'OUTPUT_FIGS',
     'output_merged':      'OUTPUT_MERGED',
     'network':            'NETWORK',
     'stack_type':         'STACK_TYPE',
+    'phase_stack_type':   'PHASE_STACK_TYPE',
     'tmin':               'TMIN',
     'dt_period':          'DT_PERIOD',
     'vg_min':             'VG_MIN',
@@ -179,6 +202,13 @@ _YAML_MAP = {
     'qc_phase_ridge':     'QC_PHASE_RIDGE',
     'qc_packet_periods':  'QC_PACKET_PERIODS',
     'qc_max_std':         'QC_MAX_STD',
+    'export_phase_vbounds': 'EXPORT_PHASE_VBOUNDS',
+    'export_group_vbounds': 'EXPORT_GROUP_VBOUNDS',
+    'export_phase_ff_min':  'EXPORT_PHASE_FF_MIN',
+    'export_band_phase':    'EXPORT_BAND_PHASE',
+    'export_band_group':    'EXPORT_BAND_GROUP',
+    'phase_bounds_file':    'PHASE_BOUNDS_FILE',
+    'group_bounds_file':    'GROUP_BOUNDS_FILE',
     'plot_ftan':          'PLOT_FTAN',
     'max_figs':           'MAX_FIGS',
     'plot_components':    'PLOT_COMPONENTS',
@@ -186,11 +216,13 @@ _YAML_MAP = {
     'plot_summary':       'PLOT_SUMMARY',
     'merge_snr_thresh':   'MERGE_SNR_THRESH',
     'merge_dlambda_thresh': 'MERGE_DLAMBDA_THRESH',
-    'slurm':              'SLURM',
+    'slurm':              'SLURM',  # read by the shell scripts
 }
 
 # Keys whose YAML lists should become tuples
-_TUPLE_KEYS = {'qc_vbounds', 'qc_farfield'}
+_TUPLE_KEYS = {'qc_vbounds', 'qc_farfield', 'export_phase_vbounds',
+               'export_group_vbounds', 'export_band_phase',
+               'export_band_group'}
 
 
 def _resolve_vars(raw, resolved):
@@ -207,7 +239,8 @@ def load_yaml(yaml_path):
     """Load a YAML config file and overwrite module globals.
 
     Supports ${output_root} style variable substitution within the YAML.
-    YAML keys map to module globals via _YAML_MAP.
+    YAML keys map to module globals via _YAML_MAP; unknown keys are
+    reported with a warning and ignored.
     """
     import yaml
 
@@ -228,16 +261,19 @@ def load_yaml(yaml_path):
 
     # Second pass: set module globals
     for key, val in resolved.items():
-        if key in _YAML_MAP:
-            attr = _YAML_MAP[key]
-            # Re-resolve in case of chained references
-            val = _resolve_vars(val, resolved)
-            # Convert lists to tuples where expected
-            if key in _TUPLE_KEYS and isinstance(val, list):
-                val = tuple(val)
-            # Convert 'null' strings to None
-            if val == 'null' or val is None:
-                val = None
-            setattr(mod, attr, val)
+        if key not in _YAML_MAP:
+            print(f'WARNING: unknown config key {key!r} in {yaml_path} '
+                  '(ignored)')
+            continue
+        attr = _YAML_MAP[key]
+        # Re-resolve in case of chained references
+        val = _resolve_vars(val, resolved)
+        # Convert lists to tuples where expected
+        if key in _TUPLE_KEYS and isinstance(val, list):
+            val = tuple(val)
+        # Convert 'null' strings to None
+        if val == 'null' or val is None:
+            val = None
+        setattr(mod, attr, val)
 
     print(f'Config loaded: {yaml_path}')

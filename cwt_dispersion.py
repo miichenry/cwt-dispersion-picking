@@ -284,11 +284,17 @@ def extract_dispersion(amp, per, vel, dist, vmax=5.0, maxgap=20,
     pick_gv = gv[good]
     pick_score = score[good]
 
-    # Remove isolated outliers
+    # Remove isolated spikes: more than maxgap velocity steps from the mean
+    # of both neighbours, tested only where the neighbours are adjacent
+    # periods (Haute-Sorne fix of the noisepy test, which reduced to
+    # gv[i] > gv[i+1]).
+    dvel = vel[1] - vel[0]
     keep = list(range(len(pick_per)))
     for ii in range(2, len(pick_per) - 1):
-        expected = pick_gv[ii - 1] + (pick_gv[ii + 1] - pick_gv[ii - 1])
-        if pick_gv[ii] > expected:
+        if (good[ii + 1] - good[ii - 1]) != 2:
+            continue
+        mid = 0.5 * (pick_gv[ii - 1] + pick_gv[ii + 1])
+        if np.abs(pick_gv[ii] - mid) > maxgap * dvel:
             keep.remove(ii)
 
     return pick_per[keep], pick_gv[keep], pick_score[keep]

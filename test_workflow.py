@@ -18,7 +18,7 @@ def run_test(name, func):
         func()
         print(f'  PASS: {name}')
         PASS += 1
-    except Exception as e:
+    except Exception:
         print(f'  FAIL: {name}')
         traceback.print_exc()
         FAIL += 1
@@ -152,7 +152,8 @@ def test_centroid_period():
 
 
 def test_hankel_correction():
-    """Hankel correction should slightly reduce phase velocities."""
+    """Hankel correction slightly reduces phase velocities (about -0.26%
+    at 1.1 wavelengths, falling as (d/lambda)^-2)."""
     from phase_velocity import hankel_correction
     c = np.array([2.0, 2.5, 3.0])
     T = np.array([0.5, 1.0, 1.5])
@@ -164,6 +165,9 @@ def test_hankel_correction():
         # Correction should be small (< 1% at reasonable d/lambda)
         diff = np.abs(c_corr[ok] - c[ok]) / c[ok]
         assert np.all(diff < 0.05), f'Hankel correction too large: {diff}'
+        assert np.all(c_corr[ok] < c[ok]), 'Hankel correction should reduce c'
+    c11 = hankel_correction(np.array([2.0]), np.array([1.0]), 1.1 * 2.0)[0]
+    assert abs((c11 / 2.0 - 1) * 100 + 0.26) < 0.01, c11
 
 
 def test_group_from_phase():
@@ -227,28 +231,55 @@ def test_quality_control_phase_gt_group():
     assert not p['phase_ok'][4], 'c=2.0 == U=2.0 should fail (strict >)'
 
 
-def test_aggregate_per_period():
-    """Aggregation produces one value per unique T_scale."""
-    from quality_control import quality_control, aggregate_per_period
+def test_export_curves():
+    """Export: one median per CWT period, ff gate, bounds, vbounds rows."""
+    from quality_control import export_curves
     n = 6
     p = {
-        'group_velocity': np.array([1.5, 1.6, 1.5, 1.6, 1.5, 1.6]),
-        'phase_velocity': np.array([2.0, 2.1, 2.0, 2.1, 2.0, 2.1]),
-        'snr_nbG': np.full(n, 10.0),
-        'ratio_d_lambda': np.full(n, 5.0),
-        'pick_method': np.array(['argmax'] * n),
-        'nominal_period': np.array([0.2, 0.3, 0.2, 0.3, 0.2, 0.3]),
-        'score': np.ones(n),
-        'T_scale': np.array([0.2000, 0.3000, 0.2000, 0.3000, 0.2000, 0.3000]),
-        'scale_j': np.array([0, 1, 0, 1, 0, 1]),
+        'group_velocity': np.array([1.5, 1.6, 1.5, 1.6, 4.0, 1.6]),
+        'phase_velocity': np.array([2.0, 2.1, 2.0, 2.1, 9.0, 2.1]),
+        'T_scale': np.array([0.2, 0.3, 0.2, 0.3, 0.2, 2.0]),
+        'group_ok': np.ones(n, dtype=bool),
+        'phase_ok': np.ones(n, dtype=bool),
     }
-    p = quality_control(p, dist=2.0, snr_min=1.0,
-                        farfield=(0.1, 999.0))
-    group, phase = aggregate_per_period(p, dist=2.0)
-    # Should have 2 unique periods
-    assert len(group['T_scale']) > 0, 'Empty group aggregation'
-    assert len(phase['T_scale']) > 0, 'Empty phase aggregation'
+    ph, gr = export_curves(p, dist=2.0, phase_ff_min=1.5, hankel=False,
+                           band_phase=(0.25, 1.0),
+                           group_bounds={'upper': [[0.1, 1.55]]})
+    kept = ph['dropped_by'] == ''
+    assert np.allclose(ph['period'][kept], [0.2, 0.3]), ph
+    # 2 km / (2.1 km/s * 2.0 s) = 0.48 wavelengths < 1.5
+    assert 'phase_ff1.5' in ph['dropped_by']
+    assert 'export_vbounds' in ph['dropped_by']        # c = 9.0 > 4.5
+    assert list(ph['in_arm_band'][:3]) == [0, 1, 0]
+    # group: 4.0 outside (0.2, 3.6); 1.6 above the k3 upper bound 1.55
+    assert np.allclose(gr['period'], [0.2, 0.3, 2.0])
+    assert list(gr['dropped_by']) == ['', 'k3_bound', 'k3_bound']
 
+
+def test_phase_from_group_roundtrip():
+    """phase_from_group inverts group_from_phase given the true anchor."""
+    from phase_velocity import group_from_phase, phase_from_group
+    T = np.arange(0.5, 5.0, 0.05)
+    c = 1.6 + 0.35 * T - 0.02 * T ** 2      # smooth normal dispersion
+    U = group_from_phase(T, c)
+    T2, c2 = phase_from_group(T, U, c[-1])
+    assert np.allclose(T2, T)
+    assert np.nanmax(np.abs(c2 - c) / c) < 0.005, np.nanmax(np.abs(c2 - c) / c)
+
+
+def test_argmax_spike_filter():
+    """A one-period spike is removed; a smoothly falling curve is kept
+    (the old noisepy test, gv[i] > gv[i+1], dropped every falling pick)."""
+    import cwt_dispersion as cwt
+    per = np.arange(0.5, 3.0, 0.1)
+    vel = np.arange(0.2, 5.0, 0.01)
+    curve = 2.0 - 0.2 * (per - per[0])         # falling with period
+    curve[12] += 0.5                           # 50-bin spike
+    amp = np.exp(-((vel[None, :] - curve[:, None]) / 0.05) ** 2)
+    nper, gv, _ = cwt.extract_dispersion(amp, per, vel, dist=50.0, vmax=5.0,
+                                         maxgap=20, minlambda=0.0, min_seg=3)
+    assert not np.any(np.isclose(nper, per[12])), 'spike survived'
+    assert len(nper) == len(per) - 1, f'kept {len(nper)} of {len(per)}'
 
 def test_resolve_phase_unwrap_fallback():
     """Phase unwrapping uses fallback reference when main has no coverage."""
@@ -272,6 +303,68 @@ def test_resolve_phase_unwrap_fallback():
     assert np.any(np.isfinite(c)), 'Fallback reference was not used'
 
 
+def test_products_without_ftan():
+    """process_pair does not crash when every FTAN image fails (products
+    used to hit a NameError on the leftover per/vel grid)."""
+    import os
+    import tempfile
+    import config as cfg
+    import cwt_dispersion as cwt
+    import pick_dispersion as pdp
+
+    def boom(*a, **k):
+        raise ValueError('forced FTAN failure')
+
+    tr = make_synthetic_ccf(dist=1.5, duration=20.0)
+    full = np.concatenate([tr[::-1], tr[1:]])
+    saved = {k: getattr(cfg, k) for k in (
+        'OUTPUT_DISP', 'OUTPUT_PHASE', 'OUTPUT_EXPORT', 'OUTPUT_FIGS',
+        'OUTPUT_MERGED', 'COMPONENTS', 'DO_PRODUCTS', 'PHASE_REF_FILE')}
+    orig = (pdp.read_h5, cwt.get_disp_image)
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            for k in saved:
+                if k.startswith('OUTPUT_'):
+                    setattr(cfg, k, os.path.join(d, k))
+            cfg.COMPONENTS, cfg.DO_PRODUCTS = ['ZZ', 'ZR', 'RZ', 'RR'], True
+            cfg.PHASE_REF_FILE = None
+            pdp.read_h5 = lambda f, stacks, comps: (
+                {'dist': 1.5, 'dt': 0.01, 'maxlag': 20.0, 'azi': 0.0,
+                 'baz': 180.0}, {s: {c: full for c in comps} for s in stacks})
+            cwt.get_disp_image = boom
+            pdp.process_pair(os.path.join(d, 'SS.A_SS.B.h5'))
+        finally:
+            pdp.read_h5, cwt.get_disp_image = orig
+            for k, v in saved.items():
+                setattr(cfg, k, v)
+
+
+def test_load_yaml_unknown_key():
+    """load_yaml warns on unknown keys and accepts the slurm block."""
+    import io
+    import os
+    import tempfile
+    import contextlib
+    import config as cfg
+    saved = (cfg.TMIN, cfg.PHASE_STACK_TYPE, cfg.SLURM)
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, 'c.yaml')
+        with open(path, 'w') as f:
+            f.write('tmin: 0.3\nphase_stack_type: Allstack_robust\n'
+                    'tmn: 0.5\nslurm:\n  time: "1:00:00"\n')
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                cfg.load_yaml(path)
+            assert cfg.TMIN == 0.3 and cfg.PHASE_STACK_TYPE == 'Allstack_robust'
+            assert cfg.SLURM == {'time': '1:00:00'}
+        finally:
+            cfg.TMIN, cfg.PHASE_STACK_TYPE, cfg.SLURM = saved
+    log = out.getvalue()
+    assert "WARNING: unknown config key 'tmn'" in log, log
+    assert 'slurm' not in log.replace(path, ''), log
+
+
 # ── Run all tests ────────────────────────────────────────────────────────────
 
 if __name__ == '__main__':
@@ -290,8 +383,12 @@ if __name__ == '__main__':
         ('group_from_phase', test_group_from_phase),
         ('quality_control_basic', test_quality_control_basic),
         ('quality_control_phase_gt_group', test_quality_control_phase_gt_group),
-        ('aggregate_per_period', test_aggregate_per_period),
+        ('export_curves', test_export_curves),
+        ('argmax_spike_filter', test_argmax_spike_filter),
+        ('phase_from_group_roundtrip', test_phase_from_group_roundtrip),
         ('resolve_phase_unwrap_fallback', test_resolve_phase_unwrap_fallback),
+        ('products_without_ftan', test_products_without_ftan),
+        ('load_yaml_unknown_key', test_load_yaml_unknown_key),
     ]
 
     for name, func in tests:
