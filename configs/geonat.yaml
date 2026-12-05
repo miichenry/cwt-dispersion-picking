@@ -123,7 +123,7 @@ slurm:
   partition: public-cpu,public-bigmem
   cpus_per_task: 2
   mem_per_cpu: 4G
-  time: "2-00:00:00"
+  time: "04:00:00"       # ~65 min per 100 pairs; must end before maintenance windows
   files_per_task: 100
   filelist: h5_filelist.txt
   conda_env: picking
