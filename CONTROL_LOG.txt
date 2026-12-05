@@ -123,8 +123,7 @@ snr_alpha                 5                                           kept
 components                ZZ RR RZ ZR TT GLR0                         GLR0 added
 lag_types                 pos neg sym
 do_products / do_phase    true / true
-phase_c_min / max         0.3 / 3.5 km/s
-phase_snr_thresh_db       5.0
+glr0_pws_power            2.0                                         now explicit (was default)
 phase_ref_file            /home/users/h/henrymi/cwt-dispersion-picking/refs/c_ref_geonat_glr0_test200.dat
 phase_ref_min_pairs       3
 do_hankel                 true
@@ -291,6 +290,12 @@ step4 cycle-skip check (fraction of picks closer to an N = +-1 branch):
   - Summary figure: far-field line at 1 lambda, never showed phase picks,
     wrong stack in title.
   - max_figs never capped anything (one process per pair).
+  - Config keys set but never read (code review 2026-12-05): phase_c_min,
+    phase_c_max, phase_snr_thresh_db, qc_phase_gt_group, qc_scale_dedupe.
+    Haute-Sorne has none of them (dedupe and phase > group always run; phase
+    bounds only at export, export_phase_vbounds 0.2-4.5). Removed from
+    config.py and geonat.yaml; results unchanged. glr0_pws_power now set
+    explicitly in geonat.yaml (2.0 = the default it already used).
   - First test sample clustered on 3 stations (bad shuffle seed).
 
 
@@ -304,6 +309,21 @@ step4 cycle-skip check (fraction of picks closer to an N = +-1 branch):
   - Figures come from the first ~50 pairs processed: not a random sample.
     Raise max_figs (e.g. 800 -> ~200 pairs) if needed.
   - Branch not merged to main.
+  - Known differences from the legacy NANT code (code review 2026-12-05),
+    kept as is:
+    * Topology picker (findpeaks 2.6.4 on mibam) adds random noise up to 0.1
+      to each normalised row before ranking, so topology picks/scores change
+      between runs. With topology_limit 0.6 it only returns the (jittered)
+      row maximum. Same in Haute-Sorne. Not fixed (user decision).
+    * get_disp_image: grid points outside the CWT period range are 0 (legacy
+      extrapolated linearly), so the top period row, and the bottom row when
+      Tmin < shortest CWT period, have no pick.
+    * remove_coi: legacy drops every longer period after the first pick in
+      the cone of influence; this code drops only the picks inside it, so
+      long-period picks past a break can survive. COI limit lookup differs
+      slightly (one borderline pick at 5.1 s on the review pair).
+  - Sync of this cleanup to mibam waits for job 4960706 to finish (each pair
+    starts a new process that reads the deployed code).
   - Clean up mibam scratch: tmp_glr0, tmp_cref.
   - Reply to Ivan: update with G_LR0 done, per-pair Tmax (2 lambda) done,
     phase on G_LR0 only, data beyond Tmax_pair dropped from export

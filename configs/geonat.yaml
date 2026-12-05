@@ -20,6 +20,7 @@ output_merged: ${output_root}/merged
 network: SS
 stack_type: Allstack_pws              # group velocity (FTAN, picks, SNR)
 phase_stack_type: Allstack_linear     # phase velocity measured on this stack
+glr0_pws_power: 2.0                   # PWS power for G_LR0 (Nayak & Thurber 2020)
 
 # ── CWT / FTAN parameters ─────────────────────────────────────────────────
 tmin: 0.1
@@ -62,9 +63,6 @@ do_products: true
 
 # ── Phase velocity (Bensen et al. 2007) ──────────────────────────────────
 do_phase: true
-phase_c_min: 0.3
-phase_c_max: 3.5
-phase_snr_thresh_db: 5.0
 # GEONAT reference: median c(T) of QC-passed G_LR0 phase picks from a
 # 200-pair test run (random pairs, 129 source stations), 0.21-5.16 s.
 # Chooses the cycle N (one per continuous pick segment) and sets the
@@ -86,8 +84,6 @@ qc_farfield: [2.0, 10.0]
 # Tmax_pair = largest T with dist >= 2 * T * U_ref(T) (group AND phase)
 qc_farfield_per_pair: true
 qc_band_edge_rungs: 1
-qc_phase_gt_group: true
-qc_scale_dedupe: true
 qc_phase_jump: 0.0
 qc_phase_ridge: false
 qc_packet_periods: 1.0

@@ -92,9 +92,6 @@ DO_PRODUCTS = True
 # ============================================================================
 
 DO_PHASE = True
-PHASE_C_MIN = 0.3
-PHASE_C_MAX = 3.5
-PHASE_SNR_THRESH_DB = 5.0
 # Model reference c(T): CSV with period,phase_velocity columns or a
 # two-column text file (period, c). Required for phase velocity: without
 # it the 2*pi cycle cannot be resolved and every phase value is NaN.
@@ -120,8 +117,6 @@ QC_FARFIELD = (3.0, 10.0)
 # for group AND phase. False: per-pick test dist/(T*U_pick) (group only).
 QC_FARFIELD_PER_PAIR = False
 QC_BAND_EDGE_RUNGS = 1
-QC_PHASE_GT_GROUP = True
-QC_SCALE_DEDUPE = True
 QC_PHASE_JUMP = 0.0
 QC_PHASE_RIDGE = False
 QC_PACKET_PERIODS = 1.0
@@ -200,9 +195,6 @@ _YAML_MAP = {
     'glr0_pws_power':     'GLR0_PWS_POWER',
     'do_products':        'DO_PRODUCTS',
     'do_phase':           'DO_PHASE',
-    'phase_c_min':        'PHASE_C_MIN',
-    'phase_c_max':        'PHASE_C_MAX',
-    'phase_snr_thresh_db': 'PHASE_SNR_THRESH_DB',
     'phase_ref_file':     'PHASE_REF_FILE',
     'phase_ref_fallback': 'PHASE_REF_FALLBACK',
     'phase_ref_min_pairs': 'PHASE_REF_MIN_PAIRS',
@@ -213,8 +205,6 @@ _YAML_MAP = {
     'qc_farfield':        'QC_FARFIELD',
     'qc_farfield_per_pair': 'QC_FARFIELD_PER_PAIR',
     'qc_band_edge_rungs': 'QC_BAND_EDGE_RUNGS',
-    'qc_phase_gt_group':  'QC_PHASE_GT_GROUP',
-    'qc_scale_dedupe':    'QC_SCALE_DEDUPE',
     'qc_phase_jump':      'QC_PHASE_JUMP',
     'qc_phase_ridge':     'QC_PHASE_RIDGE',
     'qc_packet_periods':  'QC_PACKET_PERIODS',
