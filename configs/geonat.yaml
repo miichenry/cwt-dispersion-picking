@@ -10,7 +10,7 @@ project_root: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT
 cc_path: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT/data/STACK/phase_only_rma_allstack
 stationxml: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT/geonat_all.xml
 
-output_root: /home/users/h/henrymi/scratch/project/GEONAT/post/picking_CWT
+output_root: /home/users/h/henrymi/scratch/project/GEONAT/post/picking_CWT_v2
 output_disp: ${output_root}/dispersion_csv
 output_phase: ${output_root}/disp_phase
 output_export: ${output_root}/export
