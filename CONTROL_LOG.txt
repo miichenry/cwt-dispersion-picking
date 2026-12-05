@@ -42,7 +42,7 @@ Output folders (mibam, /home/users/h/henrymi/scratch/project/GEONAT/post/)
   picking_CWT_test200/            200-pair test 1: phase on ZZ, HS reference
   picking_CWT_test200_georef/     200-pair test 2: phase on ZZ, reference from group picks
   picking_CWT_test200_glr0/       200-pair test 3: phase on G_LR0 (job 4960208)
-  picking_CWT_v2/                 NEW full run (job 4960706)
+  picking_CWT_v2/                 NEW full run (job 4961077)
   Each output root contains:
     dispersion_csv/   <pair>_group_all.csv   raw group picks, all components
     disp_phase/       <pair>_phase.csv       per-pick QC table (group + phase)
@@ -242,23 +242,25 @@ step4 cycle-skip check (fraction of picks closer to an N = +-1 branch):
 
 8. FULL RUN
 --------------------------------------------------------------------------------
-  Job ID ........ 4960706  (array 0-363, 100 pairs per task, 36,313 pairs)
-  Code .......... c7aedb9 (job was held while cfc3746 and c7aedb9 were deployed,
-                  so all tasks run the same code)
+  Job ID ........ 4961077  (array 0-363, 100 pairs per task, 36,313 pairs)
+  Code .......... fb46695 (Haute-Sorne COI rule; config cleanup 80f976a)
   Config ........ /home/users/h/henrymi/cwt-dispersion-picking/configs/geonat.yaml
   Output ........ /home/users/h/henrymi/scratch/project/GEONAT/post/picking_CWT_v2/
-  Expected ...... ~65 min per task; ~200 figures (first ~50 pairs)
-  Status 2026-12-05 18:55: RUNNING, all 364 tasks. It was pending because the
-                  2-day limit crossed the maintenance 2026-12-07 08:00-12:00
-                  (maintenance_2026-12-07, cpu[001-054]); limit lowered to 4 h.
-                  First minute: 3 pairs (first file of tasks 240, 294, 356) crashed
-                  while importing obspy (pkg_resources metadata read failed with 364
-                  processes starting at once on beegfs; the files exist). Transient,
-                  tasks continued. Rerun list: ~/cwt-dispersion-picking/rerun_4960706.txt
+  Expected ...... ~65 min per task; ~200 figures (first ~50 pairs; more if
+                  many tasks start together, the count is checked per pair)
+  Status 2026-12-05: RUNNING, all 364 tasks, time limit 4 h (ends before
+                  the maintenance 2026-12-07 08:00-12:00).
+  History ....... 4960706 (same settings, old COI rule): pending because the
+                  2-day limit crossed the maintenance, lowered to 4 h, ran
+                  6703 pairs, cancelled for the COI port, output deleted.
+                  In its first minute 3 pairs crashed importing obspy
+                  (pkg_resources metadata read with 364 processes starting at
+                  once on beegfs; transient). Check the new job's logs
+                  (outslurm/cwt_GEONAT_4961077_*.out) for the same.
   Submitted with:
     cd /home/users/h/henrymi/cwt-dispersion-picking
     sbatch --job-name=cwt_GEONAT --array=0-363 --partition=public-cpu,public-bigmem \
-      --time=2-00:00:00 (lowered to 04:00:00 by scontrol, 2026-12-05 18:55) --cpus-per-task=2 --mem-per-cpu=4G run_picking.slurm \
+      --time=04:00:00 --cpus-per-task=2 --mem-per-cpu=4G run_picking.slurm \
       /home/users/h/henrymi/cwt-dispersion-picking/configs/geonat.yaml \
       /home/users/h/henrymi/cwt-dispersion-picking/h5_filelist.txt 100 picking
 
@@ -308,7 +310,7 @@ step4 cycle-skip check (fraction of picks closer to an N = +-1 branch):
 
 11. OPEN ITEMS AND CAVEATS
 --------------------------------------------------------------------------------
-  - Wait for job 4960706, then: sbatch run_post_plots.slurm configs/geonat.yaml
+  - Wait for job 4961077, then: sbatch run_post_plots.slurm configs/geonat.yaml
   - Check step4 on the full run, especially the upward scatter at 4 s
     (2.9-3.1 km/s) near each pair's Tmax.
   - Optional: rebuild the reference from the full run (step0, no flag),
@@ -325,8 +327,6 @@ step4 cycle-skip check (fraction of picks closer to an N = +-1 branch):
     * get_disp_image: grid points outside the CWT period range are 0 (HS
       extrapolates linearly, fill_value=None, l.382), so the top period row, and the bottom row when
       Tmin < shortest CWT period, have no pick.
-  - Sync of this cleanup to mibam waits for job 4960706 to finish (each pair
-    starts a new process that reads the deployed code).
   - Clean up mibam scratch: tmp_glr0, tmp_cref.
   - Reply to Ivan: update with G_LR0 done, per-pair Tmax (2 lambda) done,
     phase on G_LR0 only, data beyond Tmax_pair dropped from export
@@ -340,8 +340,8 @@ step4 cycle-skip check (fraction of picks closer to an N = +-1 branch):
   Python env on mibam:
     ~/.conda/envs/picking/bin/python   (Python 3.7)
   Job status:
-    squeue -j 4960706
-    sacct -j 4960706 --format=JobID,State,Elapsed
+    squeue -j 4961077
+    sacct -j 4961077 --format=JobID,State,Elapsed
   Submit (dry run / real):
     bash create_filelist.sh configs/geonat.yaml
     bash create_filelist.sh configs/geonat.yaml --submit
