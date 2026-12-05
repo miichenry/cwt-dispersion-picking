@@ -70,7 +70,7 @@ Local copies of step4 plots (temporary, may be wiped)
   b9ea5ca  2026-12-05  Full GEONAT run output to picking_CWT_v2
   cfc3746  2026-12-05  G_LR0 per stack (group PWS, phase linear); pair summary figure on
   c7aedb9  2026-12-05  max_figs: run-wide cap; summary counts toward it
-  (next)   2026-12-05  This log + corrected GLR0 comment in geonat.yaml
+  e48404a  2026-12-05  This log + corrected GLR0 comment in geonat.yaml
 All pushed and synced to mibam; checksums checked after each sync.
 
 
