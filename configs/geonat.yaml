@@ -108,6 +108,7 @@ max_figs: 200
 plot_components:
   - ZZ
   - TT
+  - GLR0
 plot_lags:
   - sym
 
