@@ -309,18 +309,19 @@ step4 cycle-skip check (fraction of picks closer to an N = +-1 branch):
   - Figures come from the first ~50 pairs processed: not a random sample.
     Raise max_figs (e.g. 800 -> ~200 pairs) if needed.
   - Branch not merged to main.
-  - Known differences from the legacy NANT code (code review 2026-12-05),
-    kept as is:
+  - Known differences from Haute-Sorne (/Users/michenry/Downloads/
+    haute_sorne_picking/phase_dispersion.py; code review 2026-12-05):
     * Topology picker (findpeaks 2.6.4 on mibam) adds random noise up to 0.1
       to each normalised row before ranking, so topology picks/scores change
       between runs. With topology_limit 0.6 it only returns the (jittered)
       row maximum. Same in Haute-Sorne. Not fixed (user decision).
-    * get_disp_image: grid points outside the CWT period range are 0 (legacy
-      extrapolated linearly), so the top period row, and the bottom row when
+    * get_disp_image: grid points outside the CWT period range are 0 (HS
+      extrapolates linearly, fill_value=None, l.382), so the top period row, and the bottom row when
       Tmin < shortest CWT period, have no pick.
-    * remove_coi: legacy drops every longer period after the first pick in
-      the cone of influence; this code drops only the picks inside it, so
-      long-period picks past a break can survive. COI limit lookup differs
+    * remove_coi: HS drops every longer period after the first pick in
+      the cone of influence (l.563); this code drops only the picks inside it, so
+      long-period picks past a break can survive. HS reads the COI at the
+      pick's velocity, this code by time sample; differs
       slightly (one borderline pick at 5.1 s on the review pair).
   - Sync of this cleanup to mibam waits for job 4960706 to finish (each pair
     starts a new process that reads the deployed code).
