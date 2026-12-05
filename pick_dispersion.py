@@ -12,8 +12,9 @@ Reads a NoisePy stacked cross-correlation H5 file and:
 4. Measures phase velocity (Bensen et al. 2007) for argmax + topology picks,
    on the PHASE_STACK_TYPE trace (default linear stack) at the group picks
 5. Runs the full QC pipeline (SNR, farfield, band-edge, c>U, dedupe, ridge)
-   G_LR0 ('GLR0' in COMPONENTS) is a derived component built from the
-   PHASE_STACK_TYPE ZZ, RR, ZR, RZ and processed like any other one.
+   G_LR0 ('GLR0' in COMPONENTS) is a derived component built from ZZ, RR,
+   ZR, RZ of each stack (STACK_TYPE for group, PHASE_STACK_TYPE for phase)
+   and processed like any other one.
    Phase velocity only on PHASE_COMPONENTS (default GLR0, as Haute-Sorne).
 6. Writes raw group picks, the per-pick QC table (disp_phase/) and the
    exported curves, one value per CWT period (export/)
@@ -113,20 +114,21 @@ def build_glr0(zz, rr, zr, rz, nu=2.0):
     return tr.mean(axis=0) * coh
 
 
-def add_glr0(raw_data, phase_data):
-    """Add 'GLR0' (built from the phase-stack traces) to both dicts.
+def add_glr0(stacks):
+    """Add 'GLR0' to each stack dict, built from that stack's own traces.
 
-    Its group picks, SNR and phase all use that one trace, as in
-    Haute-Sorne. Skipped with a warning if an input is missing.
+    Group picks and SNR then use the STACK_TYPE (PWS) G_LR0 and phase the
+    PHASE_STACK_TYPE (linear) G_LR0, as for every other component. A stack
+    missing an input gets no GLR0 (warning).
     """
-    miss = [c for c in GLR0_INPUTS if c not in phase_data]
-    if miss:
-        print(f'  WARNING: GLR0 skipped, {",".join(miss)} not in '
-              f'{cfg.PHASE_STACK_TYPE}')
-        return
-    g = build_glr0(*(phase_data[c] for c in GLR0_INPUTS),
-                   nu=cfg.GLR0_PWS_POWER)
-    raw_data['GLR0'] = phase_data['GLR0'] = g
+    for name, data in stacks.items():
+        miss = [c for c in GLR0_INPUTS if c not in data]
+        if miss:
+            print(f'  WARNING: GLR0 skipped for {name}, '
+                  f'{",".join(miss)} missing')
+            continue
+        data['GLR0'] = build_glr0(*(data[c] for c in GLR0_INPUTS),
+                                  nu=cfg.GLR0_PWS_POWER)
 
 
 def pair_farfield_T(dist, c_ref):
@@ -206,7 +208,7 @@ def process_pair(sfile):
     raw_data = stacks.get(cfg.STACK_TYPE, {})
     phase_data = stacks.get(cfg.PHASE_STACK_TYPE, {})
     if want_glr0:
-        add_glr0(raw_data, phase_data)
+        add_glr0(stacks)
     dist = meta['dist']
     dt = meta['dt']
     maxlag = meta['maxlag']
@@ -260,8 +262,7 @@ def process_pair(sfile):
             print(f'  Skipping {comp} (not in H5)')
             continue
 
-        # G_LR0 is built from PHASE_STACK_TYPE: its group picks use it too
-        gstack = cfg.PHASE_STACK_TYPE if comp == 'GLR0' else cfg.STACK_TYPE
+        gstack = cfg.STACK_TYPE
 
         lags = split_lags(raw_data[comp], dt, maxlag)
         for lag_name, ccf_lag in lags.items():
@@ -368,6 +369,13 @@ def process_pair(sfile):
                 picks_qc = (qc_table['nominal_period'][okq],
                             qc_table['group_velocity'][okq])
 
+            phase_plot = None
+            if qc_table is not None and qc_table['phase_ok'].any():
+                okp = np.where(qc_table['phase_ok'])[0]
+                okp = okp[np.argsort(qc_table['T_scale'][okp])]
+                phase_plot = (qc_table['T_scale'][okp],
+                              qc_table['phase_velocity'][okp])
+
             # ── Diagnostic figure ───────────────────────────────────────
             plot_comps = getattr(cfg, 'PLOT_COMPONENTS', None)
             plot_lags = getattr(cfg, 'PLOT_LAGS', None)
@@ -379,13 +387,6 @@ def process_pair(sfile):
             if want_plot and cfg.MAX_FIGS > 0 and _fig_count >= cfg.MAX_FIGS:
                 want_plot = False
             if want_plot:
-                phase_plot = None
-                if qc_table is not None and qc_table['phase_ok'].any():
-                    okp = np.where(qc_table['phase_ok'])[0]
-                    okp = okp[np.argsort(qc_table['T_scale'][okp])]
-                    phase_plot = (qc_table['T_scale'][okp],
-                                  qc_table['phase_velocity'][okp])
-
                 plot_ftan_diagnostic(
                     spair, dist, comp, lag, gstack,
                     amp, per, vel,
@@ -397,22 +398,21 @@ def process_pair(sfile):
                     farfield_T=ff_T,
                     output_dir=cfg.OUTPUT_FIGS,
                     extra_info={
-                        'stack': (cfg.PHASE_STACK_TYPE + ' (G_LR0)'
-                                  if comp == 'GLR0' else stack_label),
+                        'stack': stack_label,
                         'Tmin': cfg.TMIN,
                         'n_argmax': len(picks_by_method.get('argmax', ([], []))[0]),
                         'n_topo': len(picks_by_method.get('topology', ([], []))[0])},
                 )
                 _fig_count += 1
 
-            if lag == 'sym' and comp in ['ZZ', 'RR', 'TT', 'GLR0']:
+            if lag == 'sym' and (not plot_comps or comp in plot_comps):
                 summary_panels.append({
                     'comp': comp, 'lag': lag,
                     'amp': amp, 'per': per, 'vel': vel,
                     'picks_argmax': picks_by_method.get('argmax'),
                     'picks_topo': picks_by_method.get('topology'),
                     'picks_qc': picks_qc,
-                    'phase_picks': None,
+                    'phase_picks': phase_plot,
                 })
 
         print(f'  Done: {comp}')
@@ -432,10 +432,11 @@ def process_pair(sfile):
         print(f'Wrote phase/QC table: {phase_file}')
         print(f'Wrote export curves: {export_file}')
 
-    # Summary figure (off by default; set plot_summary: true in YAML)
+    # Summary figure: one per pair, panels = plot_components (sym lag)
     if getattr(cfg, 'PLOT_SUMMARY', False) and summary_panels:
-        plot_pair_summary(spair, dist, cfg.STACK_TYPE,
-                          summary_panels, output_dir=cfg.OUTPUT_FIGS)
+        plot_pair_summary(spair, dist, stack_label,
+                          summary_panels, output_dir=cfg.OUTPUT_FIGS,
+                          ff_min=cfg.QC_FARFIELD[0], farfield_T=ff_T)
 
 
 PHASE_HEADER = ('period,phase_velocity,T_centroid,T_inst,T_scale,'
@@ -661,12 +662,14 @@ def _write_products(CCFdata, grid, dist, dt, azi, baz, fout,
             _write_curve_rows(fexport, (('group', gr),), dist, lag_name,
                               comp_name, ff_T=ff_T)
 
-        summary_panels.append({
-            'comp': comp_name, 'lag': lag_name,
-            'amp': amp, 'per': per, 'vel': vel,
-            'picks_argmax': None, 'picks_topo': None,
-            'picks_qc': None, 'phase_picks': None,
-        })
+        plot_comps = getattr(cfg, 'PLOT_COMPONENTS', None)
+        if not plot_comps or comp_name in plot_comps:
+            summary_panels.append({
+                'comp': comp_name, 'lag': lag_name,
+                'amp': amp, 'per': per, 'vel': vel,
+                'picks_argmax': None, 'picks_topo': None,
+                'picks_qc': None, 'phase_picks': None,
+            })
         print(f'  Done: product {comp_name}')
 
 

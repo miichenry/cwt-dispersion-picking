@@ -104,6 +104,7 @@ group_bounds_file: null
 
 # ── Diagnostic figures ───────────────────────────────────────────────────
 plot_ftan: true
+plot_summary: true      # one per-pair figure, panels = plot_components (sym)
 max_figs: 200
 plot_components:
   - ZZ

@@ -155,6 +155,8 @@ def plot_pair_summary(
     spair, dist, stack_method,
     ftan_data,
     output_dir='.',
+    ff_min=1.0,
+    farfield_T=None,
 ):
     """
     Multi-panel summary figure for one station pair across all components.
@@ -203,12 +205,19 @@ def plot_pair_summary(
                   extent=[per[0], per[-1], vel[0], vel[-1]],
                   cmap='inferno', interpolation='bilinear')
 
-        # Far-field line
-        ff_T = np.linspace(per[0], per[-1], 200)
-        ff_v = dist / ff_T
-        valid_ff = (ff_v >= vel[0]) & (ff_v <= vel[-1])
-        if valid_ff.any():
-            ax.plot(ff_T[valid_ff], ff_v[valid_ff], 'y--', lw=1, alpha=0.7)
+        # Far-field: per-pair (Tmin, Tmax) window when known, else the
+        # per-pick curve d = ff_min * lambda (same as plot_ftan_diagnostic)
+        if farfield_T is not None:
+            for t in farfield_T:
+                if per[0] <= t <= per[-1]:
+                    ax.axvline(t, color='y', ls='--', lw=1, alpha=0.8)
+        else:
+            ff_T = np.linspace(per[0], per[-1], 200)
+            ff_v = dist / (ff_min * ff_T)
+            valid_ff = (ff_v >= vel[0]) & (ff_v <= vel[-1])
+            if valid_ff.any():
+                ax.plot(ff_T[valid_ff], ff_v[valid_ff], 'y--', lw=1,
+                        alpha=0.7)
 
         # Raw picks
         if panel.get('picks_argmax') and len(panel['picks_argmax'][0]) > 0:
