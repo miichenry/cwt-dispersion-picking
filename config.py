@@ -144,7 +144,7 @@ GROUP_BOUNDS_FILE = None      # k3 bounds JSON, group
 # ============================================================================
 
 PLOT_FTAN = True
-MAX_FIGS = 0
+MAX_FIGS = 0             # cap on PNGs in OUTPUT_FIGS for the whole run (0 = none)
 PLOT_COMPONENTS = None   # list of components to plot, e.g. ['ZZ', 'TT']; None = all
 PLOT_LAGS = None         # list of lags to plot, e.g. ['sym']; None = all
 PLOT_SUMMARY = False     # per-pair multi-component summary figure

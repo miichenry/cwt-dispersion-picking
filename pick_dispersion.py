@@ -178,7 +178,23 @@ def load_reference():
     return c_ref
 
 
-_fig_count = 0  # global across all process_pair calls within one SLURM task
+_fig_count = 0  # figures already in OUTPUT_FIGS, set per pair (see below)
+
+
+def _count_figs():
+    """Number of PNGs in OUTPUT_FIGS.
+
+    run_picking.slurm starts one process per pair, so an in-memory counter
+    would reset every pair; counting the folder makes MAX_FIGS a cap for
+    the whole run (all array tasks, earlier runs into the same folder
+    included). Tasks finishing at the same moment can overshoot it by a few
+    figures.
+    """
+    try:
+        return sum(1 for e in os.scandir(cfg.OUTPUT_FIGS)
+                   if e.name.endswith('.png'))
+    except FileNotFoundError:
+        return 0
 
 
 def process_pair(sfile):
@@ -195,6 +211,8 @@ def process_pair(sfile):
         os.makedirs(d, exist_ok=True)
     if cfg.DO_PHASE:
         os.makedirs(cfg.OUTPUT_PHASE, exist_ok=True)
+    if cfg.MAX_FIGS > 0:
+        _fig_count = _count_figs()
 
     # Read data
     # Group picking (FTAN, picks, SNR) uses STACK_TYPE; phase velocity is
@@ -432,8 +450,11 @@ def process_pair(sfile):
         print(f'Wrote phase/QC table: {phase_file}')
         print(f'Wrote export curves: {export_file}')
 
-    # Summary figure: one per pair, panels = plot_components (sym lag)
-    if getattr(cfg, 'PLOT_SUMMARY', False) and summary_panels:
+    # Summary figure: one per pair, panels = plot_components (sym lag);
+    # counts toward MAX_FIGS like the per-component figures
+    if (getattr(cfg, 'PLOT_SUMMARY', False) and summary_panels and
+            not (cfg.MAX_FIGS > 0 and _fig_count >= cfg.MAX_FIGS)):
+        _fig_count += 1
         plot_pair_summary(spair, dist, stack_label,
                           summary_panels, output_dir=cfg.OUTPUT_FIGS,
                           ff_min=cfg.QC_FARFIELD[0], farfield_T=ff_T)
