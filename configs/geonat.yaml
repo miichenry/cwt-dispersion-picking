@@ -51,7 +51,7 @@ components:
   - RZ
   - ZR
   - TT
-  - GLR0       # derived: G_LR0 from the linear-stack ZZ, RR, ZR, RZ
+  - GLR0       # derived: G_LR0 from ZZ, RR, ZR, RZ of each stack (group PWS, phase linear)
 
 lag_types:
   - pos
