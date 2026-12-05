@@ -337,7 +337,7 @@ def process_pair(sfile):
 
                 # COI filtering
                 nper, gv, score = cwt.remove_coi(
-                    nper, gv, score, vel, coi, dist, dt)
+                    nper, gv, score, vel, coi)
 
                 if len(nper) == 0:
                     picks_by_method[pick_method] = (np.array([]), np.array([]))

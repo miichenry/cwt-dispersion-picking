@@ -86,17 +86,30 @@ def test_extract_topology():
 
 
 def test_remove_coi():
-    """COI filter removes at least some edge-affected picks."""
+    """COI filter (Haute-Sorne rule): drop picks with T > COI(U) and every
+    longer period once one pick is dropped."""
     import cwt_dispersion as cwt
-    # Fake picks: some at very long periods (should be in COI)
-    per = np.array([0.1, 0.2, 0.5, 1.0, 2.0, 5.0])
-    gv = np.array([2.0, 2.0, 2.0, 2.0, 2.0, 2.0])
-    sc = np.ones(6)
-    # Fake COI: short COI means long periods are inside it
-    coi = np.full(1000, 0.3)  # only periods < 0.3 are safe
-    per_f, gv_f, sc_f = cwt.remove_coi(per, gv, sc, gv, coi, dist=4.0, dt=0.01)
-    assert len(per_f) <= len(per), 'COI filter should remove some picks'
-    assert len(per_f) > 0, 'COI filter removed everything'
+    vel = np.linspace(0.5, 4.0, 36)
+    coi = np.full(len(vel), 3.0)
+    coi[vel < 1.0] = 1.0                 # slow arrivals: short safe periods
+    per = np.array([0.5, 1.0, 2.0, 2.5, 3.5, 4.0])
+    gv = np.array([2.0, 2.0, 0.8, 2.0, 2.0, 2.0])
+    sc = np.arange(6.0)
+    # 2.0 s at 0.8 km/s is inside (COI 1.0 s); 2.5 s at 2 km/s is fine on
+    # its own (COI 3.0) but longer than the first break, so it goes too
+    per_f, gv_f, sc_f = cwt.remove_coi(per, gv, sc, vel, coi)
+    assert list(per_f) == [0.5, 1.0], per_f
+    assert list(sc_f) == [0.0, 1.0]
+    # no pick inside: nothing removed
+    p2, _, _ = cwt.remove_coi(per[:2], gv[:2], sc[:2], vel, coi)
+    assert len(p2) == 2
+    # get_disp_image returns the COI on the velocity grid
+    dt = 0.01
+    t = np.arange(0, 20, dt)
+    ccf = np.sin(2 * np.pi * t / 1.0) * np.exp(-((t - 5.0) / 2.0) ** 2)
+    amp, per_g, vel_g, coi_g = cwt.get_disp_image(ccf, 4.0, dt, Tmin=0.2,
+                                                  dT=0.1, vmin=0.5, vmax=4.0)
+    assert len(coi_g) == len(vel_g) and np.all(np.isfinite(coi_g))
 
 
 def test_nb_filt_gauss():

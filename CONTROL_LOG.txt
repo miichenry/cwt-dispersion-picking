@@ -290,6 +290,13 @@ step4 cycle-skip check (fraction of picks closer to an N = +-1 branch):
   - Summary figure: far-field line at 1 lambda, never showed phase picks,
     wrong stack in title.
   - max_figs never capped anything (one process per pair).
+  - remove_coi differed from Haute-Sorne (code review 2026-12-05): it dropped
+    only the picks inside the cone and read the cone by time sample. Now the
+    HS rule: COI read on the velocity grid (get_disp_image returns it there),
+    a pick with T > COI(U) is dropped AND every longer period after the first
+    such pick (curve stops at the first COI period). HS reproduction still
+    exact (29/29 phase, 16/16 group, ZZ and GLR0). Run 4960706 (old rule,
+    6703 pairs written) cancelled, output cleared, resubmitted.
   - Config keys set but never read (code review 2026-12-05): phase_c_min,
     phase_c_max, phase_snr_thresh_db, qc_phase_gt_group, qc_scale_dedupe.
     Haute-Sorne has none of them (dedupe and phase > group always run; phase
@@ -318,11 +325,6 @@ step4 cycle-skip check (fraction of picks closer to an N = +-1 branch):
     * get_disp_image: grid points outside the CWT period range are 0 (HS
       extrapolates linearly, fill_value=None, l.382), so the top period row, and the bottom row when
       Tmin < shortest CWT period, have no pick.
-    * remove_coi: HS drops every longer period after the first pick in
-      the cone of influence (l.563); this code drops only the picks inside it, so
-      long-period picks past a break can survive. HS reads the COI at the
-      pick's velocity, this code by time sample; differs
-      slightly (one borderline pick at 5.1 s on the review pair).
   - Sync of this cleanup to mibam waits for job 4960706 to finish (each pair
     starts a new process that reads the deployed code).
   - Clean up mibam scratch: tmp_glr0, tmp_cref.
