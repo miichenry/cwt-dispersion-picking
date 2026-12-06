@@ -257,6 +257,16 @@ step4 cycle-skip check (fraction of picks closer to an N = +-1 branch):
                   (pkg_resources metadata read with 364 processes starting at
                   once on beegfs; transient). Check the new job's logs
                   (outslurm/cwt_GEONAT_4961077_*.out) for the same.
+  Result ........ 364/364 COMPLETED; 36 pairs failed (31 start-up import
+                  glitch, 5 pairs at 0.30 km with an empty CWT period range),
+                  rerun as job 4961476: all 36,313 pairs written.
+  Post .......... job 4961851 (42a6b7b) COMPLETED in 38 min, peak 7.1 GB.
+                  (4961849/4961850 had run out of memory at 32 GB: fixed.)
+                  export 8,637,554 rows (8,234,772 kept); QC picks 21,615,243
+                  (group_ok 15,088,180, phase_ok 775,170); raw group table
+                  124,766,632 rows, 17 GB.
+                  step4 GLR0: T 1/2/3/4 s, n 8748/14088/9957/4341, median c
+                  1.725/1.995/2.249/2.435, closer to N=+-1 27/3/0.1/0 %.
   Submitted with:
     cd /home/users/h/henrymi/cwt-dispersion-picking
     sbatch --job-name=cwt_GEONAT --array=0-363 --partition=public-cpu,public-bigmem \
