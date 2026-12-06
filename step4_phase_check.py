@@ -34,7 +34,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 import config as cfg
-from step1_merge_picks import merged_paths
+from step1_merge_picks import merged_paths, read_merged
 
 
 def read_phase_ref(path):
@@ -82,8 +82,9 @@ def load_data(source, comp, lag, method, qc_csv=None, export_csv=None):
     paths = merged_paths()
     if source == 'picks':
         path = qc_csv or paths['phase_qc']
-        df = pd.read_csv(path)
-        df = df[(df.phase_ok == 1) & (df.component == comp)]
+        df = read_merged(path, keep=lambda d: (d.phase_ok == 1) &
+                         (d.component == comp),
+                         drop=('group_killer', 'phase_killer'))
         if 'lag' in df.columns:
             df = df[df.lag == lag]
         if method != 'all':

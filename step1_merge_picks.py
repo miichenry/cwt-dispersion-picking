@@ -63,65 +63,102 @@ def split_pair(pair):
     return None, None
 
 
-def merge_dir(directory, suffix, row_filter=None, label=''):
-    """Concatenate every <pair><suffix> file in `directory`.
+def read_merged(path, keep=None, drop=(), chunksize=1_000_000):
+    """Read a merged table in chunks, keeping rows where keep(df) is True.
 
-    Adds pair / station1 / station2 columns. Returns (DataFrame or None,
-    stats dict). Files that cannot be parsed or hold no rows are skipped.
+    The merged GEONAT tables are tens of millions of rows; reading only
+    the rows and columns a step needs keeps it in memory.
+    Returns None if `path` does not exist.
+    """
+    if not (path and os.path.exists(path)):
+        return None
+    parts = []
+    for df in pd.read_csv(path, chunksize=chunksize):
+        df = df.drop(columns=[c for c in drop if c in df.columns])
+        if keep is not None:
+            df = df[keep(df)]
+        parts.append(df)
+    if not parts:
+        return pd.DataFrame()
+    return pd.concat(parts, ignore_index=True)
+
+
+def merge_dir(directory, suffix, out_path, row_filter=None, label='',
+              extra=None):
+    """Append every <pair><suffix> file in `directory` to `out_path`.
+
+    Streams: one pair in memory at a time (the GEONAT phase-QC table is
+    ~20M rows, far beyond memory as one DataFrame). Adds pair / station1 /
+    station2 columns, plus `extra(df)` if given. The first file fixes the
+    column order; later files are reindexed to it. Files that cannot be
+    parsed or hold no rows are skipped. Returns a stats dict (with 'rows'
+    and the sums of any 0/1 columns listed in stats['sum_cols']).
     """
     files = sorted(glob.glob(os.path.join(directory, '*' + suffix)))
     stats = dict(found=len(files), merged=0, unreadable=0, empty=0,
-                 filtered_out=0)
+                 filtered_out=0, rows=0, sums={})
     print(f'[{label}] {len(files)} files matching *{suffix} in {directory}')
-    dflist = []
-    for k, fpath in enumerate(files):
-        if k % 500 == 0 and k > 0:
-            print(f'  {k}/{len(files)}')
-        try:
-            df = pd.read_csv(fpath)
-        except pd.errors.EmptyDataError:
-            stats['empty'] += 1
-            continue
-        except Exception as e:
-            stats['unreadable'] += 1
-            print(f'  WARNING: could not read {fpath} ({e.__class__.__name__}), skipping')
-            continue
-        if len(df) == 0:
-            stats['empty'] += 1
-            continue
-        if row_filter is not None:
+    tmp = out_path + '.part'
+    columns = None
+    with open(tmp, 'w') as fout:
+        for k, fpath in enumerate(files):
+            if k % 500 == 0 and k > 0:
+                print(f'  {k}/{len(files)}')
             try:
-                df = row_filter(df)
+                df = pd.read_csv(fpath)
+            except pd.errors.EmptyDataError:
+                stats['empty'] += 1
+                continue
             except Exception as e:
                 stats['unreadable'] += 1
-                print(f'  WARNING: unexpected columns in {fpath} ({e}), skipping')
+                print(f'  WARNING: could not read {fpath} '
+                      f'({e.__class__.__name__}), skipping')
                 continue
             if len(df) == 0:
-                stats['filtered_out'] += 1
+                stats['empty'] += 1
                 continue
-        pair = os.path.basename(fpath)[:-len(suffix)]
-        s1, s2 = split_pair(pair)
-        df['pair'] = pair
-        df['station1'] = s1
-        df['station2'] = s2
-        dflist.append(df)
-        stats['merged'] += 1
+            if row_filter is not None:
+                try:
+                    df = row_filter(df)
+                except Exception as e:
+                    stats['unreadable'] += 1
+                    print(f'  WARNING: unexpected columns in {fpath} ({e}), '
+                          f'skipping')
+                    continue
+                if len(df) == 0:
+                    stats['filtered_out'] += 1
+                    continue
+            pair = os.path.basename(fpath)[:-len(suffix)]
+            s1, s2 = split_pair(pair)
+            df['pair'] = pair
+            df['station1'] = s1
+            df['station2'] = s2
+            if extra is not None:
+                extra(df)
+            if columns is None:
+                columns = list(df.columns)
+                df.to_csv(fout, index=False)
+            else:
+                df.reindex(columns=columns).to_csv(fout, index=False,
+                                                   header=False)
+            stats['rows'] += len(df)
+            for c in ('kept', 'group_ok', 'phase_ok'):
+                if c in df.columns:
+                    stats['sums'][c] = (stats['sums'].get(c, 0)
+                                        + int(df[c].sum()))
+            stats['merged'] += 1
 
     print(f'  merged {stats["merged"]}, unreadable {stats["unreadable"]}, '
           f'empty {stats["empty"]}'
           + (f', no rows after filter {stats["filtered_out"]}'
              if row_filter is not None else ''))
-    if not dflist:
-        return None, stats
-    return pd.concat(dflist, ignore_index=True), stats
-
-
-def _write(df, path, label):
-    if df is None:
-        print(f'  [{label}] nothing to write ({path} not created)')
-        return
-    df.to_csv(path, index=False)
-    print(f'  [{label}] wrote {len(df)} rows -> {path}')
+    if columns is None:
+        os.remove(tmp)
+        print(f'  [{label}] nothing to write ({out_path} not created)')
+    else:
+        os.replace(tmp, out_path)
+        print(f'  [{label}] wrote {stats["rows"]} rows -> {out_path}')
+    return stats
 
 
 def main():
@@ -138,31 +175,30 @@ def main():
     out = merged_paths()
 
     # (a) export curves: primary product for inversion
-    exp, _ = merge_dir(cfg.OUTPUT_EXPORT, '_export.csv', label='export')
-    if exp is not None:
-        nk = int((exp.kept == 1).sum()) if 'kept' in exp.columns else len(exp)
-        print(f'  export rows: {len(exp)} ({nk} kept)')
-    _write(exp, out['export'], 'export')
+    st = merge_dir(cfg.OUTPUT_EXPORT, '_export.csv', out['export'],
+                   label='export')
+    if 'kept' in st['sums']:
+        print(f'  export rows: {st["rows"]} ({st["sums"]["kept"]} kept)')
 
     # (b) per-pick QC table
-    qc, _ = merge_dir(cfg.OUTPUT_PHASE, '_phase.csv', label='phase_qc')
-    if qc is not None and {'group_ok', 'phase_ok'} <= set(qc.columns):
-        print(f'  QC picks: {len(qc)} (group_ok {int(qc.group_ok.sum())}, '
-              f'phase_ok {int(qc.phase_ok.sum())})')
-    _write(qc, out['phase_qc'], 'phase_qc')
+    st = merge_dir(cfg.OUTPUT_PHASE, '_phase.csv', out['phase_qc'],
+                   label='phase_qc')
+    if {'group_ok', 'phase_ok'} <= set(st['sums']):
+        print(f'  QC picks: {st["rows"]} (group_ok {st["sums"]["group_ok"]}, '
+              f'phase_ok {st["sums"]["phase_ok"]})')
 
     # (c) raw group picks incl. product components (legacy table)
     def _snr_dlambda(df):
         return df.loc[(df.snr_nbG > cfg.MERGE_SNR_THRESH) &
-                      (df.ratio_d_lambda > cfg.MERGE_DLAMBDA_THRESH)]
+                      (df.ratio_d_lambda > cfg.MERGE_DLAMBDA_THRESH)].copy()
 
-    grp, _ = merge_dir(cfg.OUTPUT_DISP, '_group_all.csv',
-                       row_filter=_snr_dlambda, label='group_raw')
-    if grp is not None:
+    def _legacy_cols(df):
         # legacy column names used by downstream scripts
-        grp['stasrc'] = grp['station1']
-        grp['starcv'] = grp['station2']
-    _write(grp, out['group'], 'group_raw')
+        df['stasrc'] = df['station1']
+        df['starcv'] = df['station2']
+
+    merge_dir(cfg.OUTPUT_DISP, '_group_all.csv', out['group'],
+              row_filter=_snr_dlambda, label='group_raw', extra=_legacy_cols)
 
     print(f'Elapsed: {time.time() - t0:.1f} s')
 

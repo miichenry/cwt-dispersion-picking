@@ -40,7 +40,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import AutoMinorLocator
 
 import config as cfg
-from step1_merge_picks import merged_paths
+from step1_merge_picks import merged_paths, read_merged
 from step4_phase_check import read_phase_ref
 
 try:
@@ -88,13 +88,13 @@ def filter_picks(picks, comp, lag='sym', method='argmax', score_thresh=0.0):
     return sel
 
 
-def _read_optional(path, label):
-    if path and os.path.exists(path):
-        df = pd.read_csv(path)
-        print(f'Reading {label}: {path}  ({len(df)} rows)')
-        return df
-    print(f'{label} not found ({path})')
-    return None
+def _read_optional(path, label, keep=None, drop=()):
+    df = read_merged(path, keep=keep, drop=drop)
+    if df is None:
+        print(f'{label} not found ({path})')
+    else:
+        print(f'Reading {label}: {path}  ({len(df)} rows kept)')
+    return df
 
 
 def build_group_table(raw, qc, use_qc=True):
@@ -682,13 +682,29 @@ def main():
         cfg.load_yaml(args.config)
 
     paths = merged_paths()
-    raw = _read_optional(args.csv_file or paths['group'], 'raw group picks')
-    qc = _read_optional(args.qc_csv or paths['phase_qc'], 'QC pick table')
+    # Only the rows the plots use: QC picks that passed group or phase QC;
+    # raw picks only for the product components when the QC table is used.
+    # Only the rows the plots use: group picks of the chosen --method that
+    # passed QC, all phase_ok picks (phase panels use both pickers); raw picks only for the product
+    # components when the QC table is used (topology on products alone is
+    # ~100M rows on GEONAT).
+    def _method(d):
+        return (d.pick_method == args.method if args.method != 'all'
+                else pd.Series(True, index=d.index))
+
+    qc = None if args.no_qc else _read_optional(
+        args.qc_csv or paths['phase_qc'], 'QC pick table',
+        keep=lambda d: ((d.group_ok == 1) & _method(d)) | (d.phase_ok == 1),
+        drop=('group_killer', 'phase_killer'))
+    use_qc = qc is not None
+    raw = _read_optional(
+        args.csv_file or paths['group'], 'raw group picks',
+        keep=((lambda d: ~d.component.isin(SINGLE_COMPS) & _method(d))
+              if use_qc else _method))
     export = _read_optional(args.export_csv or paths['export'], 'export table')
     if raw is None and qc is None:
         raise SystemExit('No merged group or QC table found -- run step1 first')
 
-    use_qc = (qc is not None) and not args.no_qc
     picks = build_group_table(raw, qc, use_qc=use_qc)
     src_label = ('  [single comps: QC group_ok; products: raw]' if use_qc
                  else '  [raw group picks]')
