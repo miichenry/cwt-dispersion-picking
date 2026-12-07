@@ -63,17 +63,18 @@ def split_pair(pair):
     return None, None
 
 
-def read_merged(path, keep=None, drop=(), chunksize=1_000_000):
+def read_merged(path, keep=None, drop=(), chunksize=1_000_000, usecols=None):
     """Read a merged table in chunks, keeping rows where keep(df) is True.
 
     The merged GEONAT tables are tens of millions of rows; reading only
-    the rows and columns a step needs keeps it in memory.
+    the rows and columns a step needs keeps it in memory. `usecols` is
+    passed to pandas (columns parsed at all), `drop` removes columns after.
     Returns None if `path` does not exist.
     """
     if not (path and os.path.exists(path)):
         return None
     parts = []
-    for df in pd.read_csv(path, chunksize=chunksize):
+    for df in pd.read_csv(path, chunksize=chunksize, usecols=usecols):
         df = df.drop(columns=[c for c in drop if c in df.columns])
         if keep is not None:
             df = df[keep(df)]

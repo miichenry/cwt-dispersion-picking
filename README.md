@@ -83,6 +83,7 @@ Each station pair produces detailed multi-panel figures showing:
 | `step1_merge_picks.py` | Merge per-pair CSVs into one table with QC |
 | `step3_post_plots.py` | Density histograms, ray-path maps, overlaid curves, group + phase median envelopes |
 | `step4_phase_check.py` | Cycle-skip check: phase velocity vs distance with the N=±1, ±2 branches |
+| `step5_mad_filter.py` | Median ± MAD filter across pairs per period of the QC-passed picks and exported curves; writes filtered copies of both merged tables to `merged/mad2-2/` |
 | `refs/` | Reference phase-velocity curves |
 | `docs/workflow_comparison/` | Old NANT vs. new workflow write-up and its figures |
 | `create_filelist.sh` | Write the H5 file list from the YAML and print/submit the sbatch command (`slurm:` block) |
@@ -161,6 +162,8 @@ For lateral contrast, also set `phase_ref_fallback` to a second reference curve.
 python step1_merge_picks.py --config configs/geonat.yaml
 python step3_post_plots.py  --config configs/geonat.yaml [--tmax 3.0]
 python step4_phase_check.py --config configs/geonat.yaml [--periods 1 2 3 4]  [--component ZZ]
+python step5_mad_filter.py  --config configs/geonat.yaml [--mad_upper 2] [--mad_lower 2] [--min_count 10] [--outdir mad2-2]
+python step3_post_plots.py  --config configs/geonat.yaml --merged_dir mad2-2
 ```
 
 step1 writes to `merged/`:
@@ -168,7 +171,7 @@ step1 writes to `merged/`:
 - `CWT_phase_qc_merged.csv` -- every pick with phase velocity and QC verdict
 - `CWT_snr*_dlambda*.csv` -- raw group picks, including the component products
 
-step3 draws the density histograms, maps, overlaid curves and median envelopes (group from QC-passed picks, plus phase). GLR0 gets its own panels when present. step4 uses GLR0 by default, ZZ if GLR0 has no phase rows. step4 plots phase velocity against distance at fixed periods with the cycle-skip branches c_N = 1/(1/c0 ± N·T/r): points on those curves mean the reference chose the wrong cycle.
+step3 draws the density histograms, maps, overlaid curves and median envelopes (group from QC-passed picks, plus phase). GLR0 gets its own panels when present. step5 filters `CWT_phase_qc_merged.csv` and `CWT_export_merged.csv` across all pairs: for each component, lag and pick method, at each period, a QC-passed pick (group and phase separately) or kept export row is kept only within median − `mad_lower`·MAD … median + `mad_upper`·MAD (MAD unscaled); periods with fewer than `--min_count` picks are rejected. It writes both tables with the same names and columns to `merged/mad2-2/`: rejected picks get `group_ok`/`phase_ok` = 0 and killer `mad`, rejected export rows get `kept = 0` and `dropped_by = mad`. The filtered `mad2-2/CWT_export_merged.csv` is the inversion input after filtering. `step3 --merged_dir mad2-2` redraws the figures from those tables into the same folder (product components still come from the raw table, unfiltered). step4 uses GLR0 by default, ZZ if GLR0 has no phase rows. step4 plots phase velocity against distance at fixed periods with the cycle-skip branches c_N = 1/(1/c0 ± N·T/r): points on those curves mean the reference chose the wrong cycle.
 
 ## Dependencies
 

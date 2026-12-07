@@ -10,6 +10,23 @@ phase-jump, and phase-ridge gates. Also provides export aggregation
 import numpy as np
 
 
+# ── Median +/- MAD filter across pairs (post-processing) ─────────────────────
+
+def mad_keep(df, per_col, v_col, by=(), upper=2.0, lower=2.0, min_count=10):
+    """Boolean Series: rows whose v_col is within [median - lower*MAD,
+    median + upper*MAD] of the rows sharing the same `by` columns and
+    per_col value (MAD unscaled). Groups with fewer than min_count rows are
+    rejected: their median and MAD are not meaningful (one pick has MAD 0
+    and would always pass)."""
+    keys = [df[c] for c in by] + [df[per_col]]
+    v = df[v_col]
+    g = v.groupby(keys, dropna=False)
+    med = g.transform('median')
+    mad = (v - med).abs().groupby(keys, dropna=False).transform('median')
+    return ((g.transform('size') >= min_count)
+            & (v <= med + upper * mad) & (v >= med - lower * mad))
+
+
 # ── Main QC function ─────────────────────────────────────────────────────────
 
 def quality_control(p, dist,

@@ -13,7 +13,7 @@ nominal_period) for single components and the raw group table for product
 components. With --no_qc (or if the QC table is missing) every component
 comes from the raw group table, as in the old step2/step3.
 
-Figures (all in OUTPUT_MERGED):
+Figures (all in OUTPUT_MERGED, or in --merged_dir):
   1. histograms_density.png          period-group velocity density per component
      histograms_ZZ_by_distance.png   ZZ density per inter-station distance quartile
   2. map_GLR0_group_velocity*.png    raypath maps at fixed periods (needs obspy
@@ -27,7 +27,11 @@ Figures (all in OUTPUT_MERGED):
 Usage:
     python step3_post_plots.py --config configs/geonat.yaml [--tmax 3.0]
         [--lag sym] [--method argmax|topology|all] [--score_thresh 0]
-        [--no_qc] [--qc_csv F] [--export_csv F] [raw_group.csv]
+        [--no_qc] [--qc_csv F] [--export_csv F] [--merged_dir D] [raw_group.csv]
+
+--merged_dir D reads the QC and export tables from D (e.g. the
+mad2-2/ folder written by step5_mad_filter.py) and writes the figures
+there; the raw table for the products still comes from OUTPUT_MERGED.
 """
 
 import argparse
@@ -40,7 +44,8 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import AutoMinorLocator
 
 import config as cfg
-from step1_merge_picks import merged_paths, read_merged
+from step1_merge_picks import (merged_paths, read_merged,
+                               PHASE_QC_MERGED_NAME, EXPORT_MERGED_NAME)
 from step4_phase_check import read_phase_ref
 
 try:
@@ -689,6 +694,9 @@ def main():
                         help="argmax | topology | all (default argmax)")
     parser.add_argument('--score_thresh', type=float, default=0.0,
                         help='Minimum pick score for group plots (default 0)')
+    parser.add_argument('--merged_dir', default=None,
+                        help='Read the QC/export tables from this folder (relative: '
+                             'under output_merged) and write the figures there')
     parser.add_argument('--map_periods', type=float, nargs='+',
                         default=None,
                         help='Periods for map view (default: auto)')
@@ -708,6 +716,10 @@ def main():
         return (d.pick_method == args.method if args.method != 'all'
                 else pd.Series(True, index=d.index))
 
+    if args.merged_dir:   # relative paths are under OUTPUT_MERGED
+        args.merged_dir = os.path.join(cfg.OUTPUT_MERGED, args.merged_dir)
+        paths['phase_qc'] = os.path.join(args.merged_dir, PHASE_QC_MERGED_NAME)
+        paths['export'] = os.path.join(args.merged_dir, EXPORT_MERGED_NAME)
     qc = None if args.no_qc else _read_optional(
         args.qc_csv or paths['phase_qc'], 'QC pick table',
         keep=lambda d: ((d.group_ok == 1) & _method(d)) | (d.phase_ok == 1),
@@ -737,7 +749,7 @@ def main():
     if len(picks) == 0:
         raise SystemExit('No group picks to plot')
 
-    outdir = cfg.OUTPUT_MERGED
+    outdir = args.merged_dir or cfg.OUTPUT_MERGED
     os.makedirs(outdir, exist_ok=True)
 
     tmin = cfg.TMIN
