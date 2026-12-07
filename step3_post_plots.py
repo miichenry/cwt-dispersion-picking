@@ -534,7 +534,7 @@ def plot_curves_overlaid(picks, outdir, comps=('ZZ', 'TT'),
 
         ncol = 2 if ph is not None else 1
         # same linear period and velocity axes in both panels
-        fig, axs = plt.subplots(1, ncol, figsize=(8 * ncol, 6), squeeze=False,
+        fig, axs = plt.subplots(1, ncol, figsize=(9.5 * ncol, 6), squeeze=False,
                                 sharex=True, sharey=True)
         axs = axs[0]
 
