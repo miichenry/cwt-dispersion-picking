@@ -16,7 +16,7 @@ comes from the raw group table, as in the old step2/step3.
 Figures (all in OUTPUT_MERGED):
   1. histograms_density.png          period-group velocity density per component
      histograms_ZZ_by_distance.png   ZZ density per inter-station distance quartile
-  2. map_ZZ_group_velocity*.png      raypath maps at fixed periods (needs obspy
+  2. map_GLR0_group_velocity*.png    raypath maps at fixed periods (needs obspy
                                      + cartopy + STATIONXML; skipped otherwise)
   3. curves_overlaid_<comp>.png      per-pair group curves (QC) and export phase
                                      curves (kept), colored by distance
@@ -769,7 +769,8 @@ def main():
             map_T = [0.5, 1.0, 2.0, 3.0, 4.0, 5.0]
             print(f'Map periods: {map_T}')
 
-        plot_map_view(picks, coords, outdir, map_T, comp='ZZ',
+        map_comp = 'GLR0' if 'GLR0' in set(picks.component) else 'ZZ'
+        plot_map_view(picks, coords, outdir, map_T, comp=map_comp,
                       lag=args.lag, method=args.method,
                       vel_col='group_velocity')
     elif HAVE_MAP:
