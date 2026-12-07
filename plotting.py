@@ -141,7 +141,7 @@ def plot_ftan_diagnostic(
 
     # Raw picks
     if picks_argmax is not None and len(picks_argmax[0]) > 0:
-        ax.plot(picks_argmax[0], picks_argmax[1], 'wx', ms=4, mew=0.8,
+        ax.plot(picks_argmax[0], picks_argmax[1], 'x', color='#0080ff', ms=4, mew=0.8,
                 label='argmax (raw)', zorder=3)
     if picks_topo is not None and len(picks_topo[0]) > 0:
         ax.plot(picks_topo[0], picks_topo[1], 'c+', ms=4, mew=0.8,
@@ -263,7 +263,7 @@ def plot_pair_summary(
         # Raw picks
         if panel.get('picks_argmax') and len(panel['picks_argmax'][0]) > 0:
             ax.plot(panel['picks_argmax'][0], panel['picks_argmax'][1],
-                    'wx', ms=3, mew=0.6)
+                    'x', color='#0080ff', ms=3, mew=0.6)
         if panel.get('picks_topo') and len(panel['picks_topo'][0]) > 0:
             ax.plot(panel['picks_topo'][0], panel['picks_topo'][1],
                     'c+', ms=3, mew=0.6)
@@ -291,12 +291,12 @@ def plot_pair_summary(
         row, col = divmod(i, ncols)
         axes[row, col].set_visible(False)
 
-    # One legend for all panels (proxy artists, dark frame so the white and
-    # cyan markers stay visible)
+    # One legend for all panels (proxy artists, dark frame so the blue
+    # argmax, cyan topology and white COI entries stay visible)
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
     handles = [
-        Line2D([], [], color='w', marker='x', ls='', ms=5, mew=0.8,
+        Line2D([], [], color='#0080ff', marker='x', ls='', ms=5, mew=0.8,
                label='argmax (raw)'),
         Line2D([], [], color='c', marker='+', ls='', ms=6, mew=0.8,
                label='topology (raw)'),
