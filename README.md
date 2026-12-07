@@ -16,7 +16,7 @@ Morlet wavelet transform following Levshin et al. (1989, 1992):
 
 3. **COI filtering** -- Picks affected by CWT edge effects (cone of influence) are removed before further processing.
 
-4. **G_LR0 (optional)** -- Add `GLR0` to `components` for the Rayleigh fundamental-mode trace of Nayak & Thurber (2020), as in Haute-Sorne: phase-weighted stack (power `glr0_pws_power`, default 2) of ZZ, RR and the 90°-shifted ZR, RZ, built from the full two-sided traces before the lag split, once per stack: group picks, SNR and FTAN figures use the `stack_type` (PWS) G_LR0 and phase uses the `phase_stack_type` (linear) G_LR0, as for ZZ. Shift signs (NoisePy naming: first letter = virtual source, R along source→receiver; retrograde Rayleigh): ZR = −e·H[ZZ], RZ = +e·H[ZZ] on the causal lag, both flipped on the acausal lag, so the aligned traces are +sign(t)·H[ZR] and −sign(t)·H[RZ] (H = Hilbert transform). Checked on 40 GEONAT linear stacks (0.3–1 Hz, window dist/4–dist/1 s): mean correlation with ZZ +0.29 with these signs, −0.29 with the opposite ones. If one of the four inputs is missing from a stack, GLR0 is skipped for that stack with a warning.
+4. **G_LR0 (optional)** -- Add `GLR0` to `components` for the Rayleigh fundamental-mode trace of Nayak & Thurber (2020): phase-weighted stack (power `glr0_pws_power`, default 2) of ZZ, RR and the 90°-shifted ZR, RZ, built from the full two-sided traces before the lag split, once per stack: group picks, SNR and FTAN figures use the `stack_type` (PWS) G_LR0 and phase uses the `phase_stack_type` (linear) G_LR0, as for ZZ. Shift signs (NoisePy naming: first letter = virtual source, R along source→receiver; retrograde Rayleigh): ZR = −e·H[ZZ], RZ = +e·H[ZZ] on the causal lag, both flipped on the acausal lag, so the aligned traces are +sign(t)·H[ZR] and −sign(t)·H[RZ] (H = Hilbert transform). Checked on 40 GEONAT linear stacks (0.3–1 Hz, window dist/4–dist/1 s): mean correlation with ZZ +0.29 with these signs, −0.29 with the opposite ones. If one of the four inputs is missing from a stack, GLR0 is skipped for that stack with a warning.
 
 5. **Component products** -- Geometric mean of FTAN images across components: (ZZ * ZR * RZ * RR)^(1/8) from pos+neg lags, (ZZ * ZR)^(1/2) and (RR * RZ)^(1/2) from symmetric lags.
 
@@ -32,7 +32,7 @@ Phase-velocity measurement at the group arrival, with cycle-count resolution:
 
 3. **Reference curve** -- The cycle choice needs a model reference c(T) (`phase_ref_file`, two-column period/c text or CSV); without one every phase velocity is NaN. Phase is measured for both argmax and topology picks. Optionally, `step0_phase_pass2.py` builds a data-driven median reference from the QC-passed pass-1 picks for a second pass.
 
-4. **Components** -- Phase is measured only on `phase_components` (default `[GLR0]`, as in Haute-Sorne). The other components keep group picks, group QC and the group export; their rows in `disp_phase/` have `phase_velocity` NaN and `phase_ok` 0. The pi/4 term is the ZZ/G_LR0 one: ZR and RZ carry an extra ±90° (see G_LR0) and TT is Love, so neither should be used for phase without changes.
+4. **Components** -- Phase is measured only on `phase_components` (default `[GLR0]`). The other components keep group picks, group QC and the group export; their rows in `disp_phase/` have `phase_velocity` NaN and `phase_ok` 0. The pi/4 term is the ZZ/G_LR0 one: ZR and RZ carry an extra ±90° (see G_LR0) and TT is Love, so neither should be used for phase without changes.
 
 5. **Hankel correction** -- The far-field pi/4 approximation is corrected for finite kr via fixed-point iteration on the exact Hankel function H_0^(2)(kr). It lowers c by about 0.26% at 1.1 wavelengths (0.14% at 1.5, 0.04% at 3).
 
@@ -56,7 +56,7 @@ With `qc_farfield_per_pair: true` the `qc_farfield` = [ff_min, ff_max] wavelengt
 
 ### Export aggregation
 
-After QC, picks are aggregated to one median value per CWT period. Periods where the standard deviation exceeds a threshold are flagged as disagreement.
+After QC, picks are aggregated to one median value per CWT period: Hankel-corrected phase, export velocity bounds, `max_std` branch check, `export_phase_ff_min` phase wavelengths, optional k3 bounds JSONs, and the optional `in_arm_band` flag. Dropped periods are kept with `kept=0` and the `dropped_by` reason.
 
 ### Diagnostic figures
 
@@ -83,7 +83,8 @@ Each station pair produces detailed multi-panel figures showing:
 | `step1_merge_picks.py` | Merge per-pair CSVs into one table with QC |
 | `step3_post_plots.py` | Density histograms, ray-path maps, overlaid curves, group + phase median envelopes |
 | `step4_phase_check.py` | Cycle-skip check: phase velocity vs distance with the N=±1, ±2 branches |
-| `refs/` | Reference phase-velocity curves (Haute-Sorne) |
+| `refs/` | Reference phase-velocity curves |
+| `docs/workflow_comparison/` | Old NANT vs. new workflow write-up and its figures |
 | `create_filelist.sh` | Write the H5 file list from the YAML and print/submit the sbatch command (`slurm:` block) |
 | `run_picking.slurm` | SLURM array job script |
 | `run_post_plots.slurm` | step1 → step3 → step4 |
@@ -129,7 +130,7 @@ Array size, resources and conda env come from the YAML `slurm:` block. Run it wi
 Output:
 - `dispersion_csv/` -- raw group-velocity picks (one CSV per pair)
 - `disp_phase/` -- every pick (argmax + topology) with raw phase velocity and its QC verdict: `group_ok`, `phase_ok`, `group_killer`/`phase_killer` (one CSV per pair)
-- `export/` -- exported phase and group curves, one median per CWT period (Haute-Sorne recipe: QC-passed picks, Hankel correction, export velocity bounds, `max_std` branch check, `export_phase_ff_min` wavelengths, optional k3 bounds JSONs and `in_arm_band` flag); `kept=0` rows carry the `dropped_by` reason; the last columns `Tmin_pair`, `Tmax_pair` give the per-pair far-field period window
+- `export/` -- exported phase and group curves, one median per CWT period (QC-passed picks, Hankel correction, export velocity bounds, `max_std` branch check, `export_phase_ff_min` wavelengths, optional k3 bounds JSONs and `in_arm_band` flag); `kept=0` rows carry the `dropped_by` reason; the last columns `Tmin_pair`, `Tmax_pair` give the per-pair far-field period window
 - `ftan_figures/` -- diagnostic FTAN + SNR + phase figures
 
 ### 4. Reference curves
