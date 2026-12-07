@@ -487,6 +487,13 @@ def _pair_column(sel):
     return sel
 
 
+def _shown(n_drawn, n_total):
+    """'N pairs' or 'n of N pairs shown (random)' for overlay titles."""
+    if n_drawn < n_total:
+        return f'{n_drawn} of {n_total} pairs shown (random)'
+    return f'{n_total} pairs'
+
+
 def _draw_pair_curves(ax, sel, xcol, ycol, cmap, norm, pairs, max_step,
                       step_col=None):
     for p, sub in sel[sel.pair.isin(pairs)].groupby('pair'):
@@ -532,17 +539,21 @@ def plot_curves_overlaid(picks, outdir, comps=('ZZ', 'TT'),
         axs = axs[0]
 
         pairs = sel.pair.unique()
+        n_group = len(pairs)
         if len(pairs) > max_curves:
             pairs = rng.choice(pairs, max_curves, replace=False)
         _draw_pair_curves(axs[0], sel, 'inst_period', 'group_velocity',
                           cmap, norm, pairs, 1.5 * cfg.DT_PERIOD)
         src = sel.source.iloc[0] if ('source' in sel.columns and len(sel)) else 'raw'
-        axs[0].set_title(f'{comp} group ({src}, {method}, lag={lag})  -- '
-                         f'{len(pairs)} pairs', fontsize=11)
+        what = 'QC-passed picks' if src == 'qc' else 'raw picks (no QC)'
+        axs[0].set_title(f'{comp} group velocity: {what}\n'
+                         f'{method}, lag={lag}  --  '
+                         f'{_shown(len(pairs), n_group)}', fontsize=11)
         axs[0].set_ylabel('Velocity (km/s)')
 
         if ph is not None:
             ppairs = ph.pair.unique()
+            n_phase = len(ppairs)
             if len(ppairs) > max_curves:
                 ppairs = rng.choice(ppairs, max_curves, replace=False)
             # break the line only where a period of the (uneven) export
@@ -551,8 +562,10 @@ def plot_curves_overlaid(picks, outdir, comps=('ZZ', 'TT'),
             _draw_pair_curves(
                 axs[1], ph.assign(k=np.searchsorted(grid, ph.period.values)),
                 'period', 'velocity', cmap, norm, ppairs, 1, step_col='k')
-            axs[1].set_title(f'{comp} phase, export kept  -- '
-                             f'{len(ppairs)} pairs', fontsize=11)
+            axs[1].set_title(
+                f'{comp} phase velocity: exported curves (inversion input)\n'
+                f'QC-passed, Hankel-corrected, lag={lag}  --  '
+                f'{_shown(len(ppairs), n_phase)}', fontsize=11)
 
         for ax in axs:
             ax.set_xlabel('Period (s)')
@@ -615,7 +628,7 @@ def plot_median_envelope(picks, outdir, comps=('ZZ', 'RR', 'TT', 'ZZ-ZR', 'RR-RZ
                 if st is not None:
                     T, med, p5, p95 = st
                     ax.plot(T, med, color=colors[comp], lw=2,
-                            label=f'{comp} picks (phase_ok)')
+                            label=f'{comp} QC-passed phase picks')
                     ax.fill_between(T, p5, p95, color=colors[comp],
                                     alpha=0.15)
             if export is not None:
@@ -627,7 +640,7 @@ def plot_median_envelope(picks, outdir, comps=('ZZ', 'RR', 'TT', 'ZZ-ZR', 'RR-RZ
                 if st is not None:
                     T, med, _, _ = st
                     ax.plot(T, med, 'o', color=colors[comp], ms=4, mfc='none',
-                            label=f'{comp} export kept')
+                            label=f'{comp} exported curves (median)')
         if ref is not None:
             # keep the data's period range: the reference may span more
             xlim = ax.get_xlim() if ax.has_data() else None
