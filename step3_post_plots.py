@@ -153,13 +153,15 @@ def _per_period_stats(per, vel, min_count):
     return np.array(rows).T
 
 
-def _nan_gaps(x, y, max_step):
-    """Insert NaN where consecutive x jump by more than max_step (line breaks)."""
+def _nan_gaps(x, y, max_step, step=None):
+    """Insert NaN where consecutive ``step`` values (default: x) jump by more
+    than max_step (line breaks)."""
     x = np.asarray(x, float)
     y = np.asarray(y, float)
     if len(x) < 2:
         return x, y
-    brk = np.where(np.diff(x) > max_step)[0]
+    step = x if step is None else np.asarray(step, float)
+    brk = np.where(np.diff(step) > max_step)[0]
     return np.insert(x, brk + 1, np.nan), np.insert(y, brk + 1, np.nan)
 
 
@@ -485,11 +487,13 @@ def _pair_column(sel):
     return sel
 
 
-def _draw_pair_curves(ax, sel, xcol, ycol, cmap, norm, pairs, max_step):
+def _draw_pair_curves(ax, sel, xcol, ycol, cmap, norm, pairs, max_step,
+                      step_col=None):
     for p, sub in sel[sel.pair.isin(pairs)].groupby('pair'):
         sub = sub.sort_values(xcol)
         d = sub.distance.iloc[0] if 'distance' in sub.columns else 0
-        x, y = _nan_gaps(sub[xcol].values, sub[ycol].values, max_step)
+        step = sub[step_col].values if step_col else None
+        x, y = _nan_gaps(sub[xcol].values, sub[ycol].values, max_step, step)
         ax.plot(x, y, color=cmap(norm(d)), lw=0.4, alpha=0.5)
 
 
@@ -522,8 +526,9 @@ def plot_curves_overlaid(picks, outdir, comps=('ZZ', 'TT'),
             norm = plt.Normalize(0, 1)
 
         ncol = 2 if ph is not None else 1
+        # same linear period and velocity axes in both panels
         fig, axs = plt.subplots(1, ncol, figsize=(8 * ncol, 6), squeeze=False,
-                                sharey=True)
+                                sharex=True, sharey=True)
         axs = axs[0]
 
         pairs = sel.pair.unique()
@@ -540,21 +545,19 @@ def plot_curves_overlaid(picks, outdir, comps=('ZZ', 'TT'),
             ppairs = ph.pair.unique()
             if len(ppairs) > max_curves:
                 ppairs = rng.choice(ppairs, max_curves, replace=False)
-            # break the line where a kept period is missing (ratio step)
-            _draw_pair_curves(axs[1], ph.assign(logT=np.log(ph.period)),
-                              'logT', 'velocity', cmap, norm, ppairs, 0.15)
+            # break the line only where a period of the (uneven) export
+            # grid is missing for that pair
+            grid = np.unique(ph.period.values)
+            _draw_pair_curves(
+                axs[1], ph.assign(k=np.searchsorted(grid, ph.period.values)),
+                'period', 'velocity', cmap, norm, ppairs, 1, step_col='k')
             axs[1].set_title(f'{comp} phase, export kept  -- '
                              f'{len(ppairs)} pairs', fontsize=11)
-            # x is log period: relabel ticks in seconds
-            ticks = [t for t in (0.2, 0.3, 0.5, 1, 2, 3, 5, 10)
-                     if ph.period.min() * 0.8 <= t <= ph.period.max() * 1.25]
-            axs[1].set_xticks(np.log(ticks))
-            axs[1].set_xticklabels([f'{t:g}' for t in ticks])
 
         for ax in axs:
             ax.set_xlabel('Period (s)')
             ax.yaxis.set_minor_locator(AutoMinorLocator())
-        axs[0].xaxis.set_minor_locator(AutoMinorLocator())
+            ax.xaxis.set_minor_locator(AutoMinorLocator())
         sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
         sm.set_array([])
         fig.colorbar(sm, ax=list(axs), label='Distance (km)', shrink=0.9)
