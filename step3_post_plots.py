@@ -13,7 +13,7 @@ nominal_period) for single components and the raw group table for product
 components. With --no_qc (or if the QC table is missing) every component
 comes from the raw group table, as in the old step2/step3.
 
-Figures (all in OUTPUT_MERGED, or in --merged_dir):
+Figures (all in OUTPUT_MERGED):
   1. histograms_density.png          period-group velocity density per component
      histograms_ZZ_by_distance.png   ZZ density per inter-station distance quartile
   2. map_GLR0_group_velocity*.png    raypath maps at fixed periods (needs obspy
@@ -27,11 +27,7 @@ Figures (all in OUTPUT_MERGED, or in --merged_dir):
 Usage:
     python step3_post_plots.py --config configs/geonat.yaml [--tmax 3.0]
         [--lag sym] [--method argmax|topology|all] [--score_thresh 0]
-        [--no_qc] [--qc_csv F] [--export_csv F] [--merged_dir D] [raw_group.csv]
-
---merged_dir D reads the QC and export tables from D (e.g. the
-mad2-2/ folder written by step5_mad_filter.py) and writes the figures
-there; the raw table for the products still comes from OUTPUT_MERGED.
+        [--no_qc] [--qc_csv F] [--export_csv F] [raw_group.csv]
 """
 
 import argparse
@@ -44,8 +40,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import AutoMinorLocator
 
 import config as cfg
-from step1_merge_picks import (merged_paths, read_merged,
-                               PHASE_QC_MERGED_NAME, EXPORT_MERGED_NAME)
+from step1_merge_picks import merged_paths, read_merged
 from step4_phase_check import read_phase_ref
 
 try:
@@ -64,6 +59,29 @@ PRODUCT_COMPS = ('all4', 'ZZ-ZR', 'RR-RZ')
 # ============================================================================
 # Helpers
 # ============================================================================
+
+
+# Set by --fig_tag / --fig_suffix (step5_mad_filter.py passes both), so
+# figures from filtered tables are labelled and never share a file name
+# with the unfiltered ones.
+FIG_TAG = ''
+FIG_SUFFIX = ''
+
+
+def _save(fig, outdir, name):
+    """Save `name` (+ FIG_SUFFIX before .png) in outdir, with FIG_TAG as a
+    red banner above the figure."""
+    if FIG_TAG:
+        fig.text(0.5, 1.01, FIG_TAG, ha='center', va='bottom', fontsize=13,
+                 fontweight='bold', color='w',
+                 bbox=dict(facecolor='crimson', edgecolor='none', pad=4))
+    root, ext = os.path.splitext(name)
+    path = os.path.join(outdir, f'{root}{FIG_SUFFIX}{ext}')
+    fig.savefig(path, dpi=200, bbox_inches='tight')
+    plt.close(fig)
+    print(f'Saved: {path}')
+    return path
+
 
 def load_station_coords(stationxml_path):
     """Return dict {station_code: (lon, lat)} from a StationXML file."""
@@ -236,10 +254,7 @@ def plot_histograms(picks, outdir, tmin, tmax, vmin, vmax, dt, dv,
     fig.suptitle(f'Pick density  ({method}, lag={lag}{sc}){src_label}',
                  fontsize=13, fontweight='bold')
     fig.tight_layout()
-    out = os.path.join(outdir, 'histograms_density.png')
-    fig.savefig(out, dpi=200, bbox_inches='tight')
-    plt.close(fig)
-    print(f'Saved: {out}')
+    out = _save(fig, outdir, 'histograms_density.png')
 
     # Distance-binned ZZ
     zz = filter_picks(picks, 'ZZ', lag=lag, method=method,
@@ -261,10 +276,7 @@ def plot_histograms(picks, outdir, tmin, tmax, vmin, vmax, dt, dv,
         fig2.suptitle(f'ZZ picks by distance quartile  ({method}, lag={lag})'
                       f'{src_label}', fontsize=13, fontweight='bold')
         fig2.tight_layout()
-        out2 = os.path.join(outdir, 'histograms_ZZ_by_distance.png')
-        fig2.savefig(out2, dpi=200, bbox_inches='tight')
-        plt.close(fig2)
-        print(f'Saved: {out2}')
+        out2 = _save(fig2, outdir, 'histograms_ZZ_by_distance.png')
 
 
 # ============================================================================
@@ -392,10 +404,7 @@ def plot_map_view(picks, coords, outdir, periods, comp='ZZ',
     fig.suptitle(f'{comp} {vel_col} raypaths  ({method}, lag={lag})',
                  fontsize=14, fontweight='bold')
     fig.subplots_adjust(wspace=0.3, hspace=0.25, top=0.93)
-    out = os.path.join(outdir, f'map_{comp}_{vel_col}.png')
-    fig.savefig(out, dpi=200, bbox_inches='tight')
-    plt.close(fig)
-    print(f'Saved: {out}')
+    out = _save(fig, outdir, f'map_{comp}_{vel_col}.png')
 
     # --- Figure 2: outlier raypaths only (> 1 std from mean) ---
     fig2, axes2 = plt.subplots(
@@ -470,10 +479,7 @@ def plot_map_view(picks, coords, outdir, periods, comp='ZZ',
                   f'({method}, lag={lag})',
                   fontsize=14, fontweight='bold')
     fig2.subplots_adjust(wspace=0.3, hspace=0.25, top=0.93)
-    out2 = os.path.join(outdir, f'map_{comp}_{vel_col}_outliers.png')
-    fig2.savefig(out2, dpi=200, bbox_inches='tight')
-    plt.close(fig2)
-    print(f'Saved: {out2}')
+    out2 = _save(fig2, outdir, f'map_{comp}_{vel_col}_outliers.png')
 
 
 
@@ -580,10 +586,7 @@ def plot_curves_overlaid(picks, outdir, comps=('ZZ', 'TT'),
         sm.set_array([])
         fig.colorbar(sm, ax=list(axs), label='Distance (km)', shrink=0.9)
 
-        out = os.path.join(outdir, f'curves_overlaid_{comp}.png')
-        fig.savefig(out, dpi=200, bbox_inches='tight')
-        plt.close(fig)
-        print(f'Saved: {out}')
+        out = _save(fig, outdir, f'curves_overlaid_{comp}.png')
 
 
 # ============================================================================
@@ -663,10 +666,7 @@ def plot_median_envelope(picks, outdir, comps=('ZZ', 'RR', 'TT', 'ZZ-ZR', 'RR-RZ
         ax.yaxis.set_minor_locator(AutoMinorLocator())
 
     fig.tight_layout()
-    out = os.path.join(outdir, 'median_envelope.png')
-    fig.savefig(out, dpi=200, bbox_inches='tight')
-    plt.close(fig)
-    print(f'Saved: {out}')
+    out = _save(fig, outdir, 'median_envelope.png')
 
 
 # ============================================================================
@@ -694,13 +694,16 @@ def main():
                         help="argmax | topology | all (default argmax)")
     parser.add_argument('--score_thresh', type=float, default=0.0,
                         help='Minimum pick score for group plots (default 0)')
-    parser.add_argument('--merged_dir', default=None,
-                        help='Read the QC/export tables from this folder (relative: '
-                             'under output_merged) and write the figures there')
+    parser.add_argument('--fig_tag', default='',
+                        help='banner text on every figure (e.g. a filter)')
+    parser.add_argument('--fig_suffix', default='',
+                        help='added to every figure name before .png')
     parser.add_argument('--map_periods', type=float, nargs='+',
                         default=None,
                         help='Periods for map view (default: auto)')
     args = parser.parse_args()
+    global FIG_TAG, FIG_SUFFIX
+    FIG_TAG, FIG_SUFFIX = args.fig_tag, args.fig_suffix
 
     if args.config:
         cfg.load_yaml(args.config)
@@ -716,10 +719,6 @@ def main():
         return (d.pick_method == args.method if args.method != 'all'
                 else pd.Series(True, index=d.index))
 
-    if args.merged_dir:   # relative paths are under OUTPUT_MERGED
-        args.merged_dir = os.path.join(cfg.OUTPUT_MERGED, args.merged_dir)
-        paths['phase_qc'] = os.path.join(args.merged_dir, PHASE_QC_MERGED_NAME)
-        paths['export'] = os.path.join(args.merged_dir, EXPORT_MERGED_NAME)
     qc = None if args.no_qc else _read_optional(
         args.qc_csv or paths['phase_qc'], 'QC pick table',
         keep=lambda d: ((d.group_ok == 1) & _method(d)) | (d.phase_ok == 1),
@@ -749,7 +748,7 @@ def main():
     if len(picks) == 0:
         raise SystemExit('No group picks to plot')
 
-    outdir = args.merged_dir or cfg.OUTPUT_MERGED
+    outdir = cfg.OUTPUT_MERGED
     os.makedirs(outdir, exist_ok=True)
 
     tmin = cfg.TMIN

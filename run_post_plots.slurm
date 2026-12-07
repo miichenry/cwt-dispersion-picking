@@ -34,10 +34,7 @@ python3 -u step3_post_plots.py $CONFIG_FLAG
 echo "=== step4: phase cycle-skip check ==="
 python3 -u step4_phase_check.py $CONFIG_FLAG
 
-echo "=== step5: median +/- 2 MAD filter of the QC-passed tables ==="
+echo "=== step5: median +/- 2 MAD filter + step3 figures (output_merged/mad2-2) ==="
 python3 -u step5_mad_filter.py $CONFIG_FLAG --mad_upper 2 --mad_lower 2 --outdir mad2-2
-
-echo "=== step3 on the MAD-filtered tables (output_merged/mad2-2) ==="
-python3 -u step3_post_plots.py $CONFIG_FLAG --merged_dir mad2-2
 
 echo "=== post-processing done ==="
