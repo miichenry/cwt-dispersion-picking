@@ -19,6 +19,16 @@ from matplotlib.ticker import AutoMinorLocator
 import os
 
 
+def _draw_coi(ax, coi, per, vel):
+    """Shade the cone of influence: periods T > COI(U) at each velocity."""
+    if coi is None:
+        return
+    coi = np.clip(np.asarray(coi, float), per[0], per[-1])
+    ax.fill_betweenx(vel, coi, per[-1], where=coi < per[-1], color='w',
+                     alpha=0.25, hatch='//', edgecolor='w', lw=0, zorder=2)
+    ax.plot(coi, vel, 'w:', lw=1.2, label='COI', zorder=2)
+
+
 def plot_ftan_diagnostic(
     spair, dist, comp, lag, stack_method,
     amp, per, vel,
@@ -30,6 +40,7 @@ def plot_ftan_diagnostic(
     farfield_T=None,
     output_dir='.',
     extra_info=None,
+    coi=None,
 ):
     """
     Single-component FTAN diagnostic figure with QC detail.
@@ -84,6 +95,7 @@ def plot_ftan_diagnostic(
         extent=[per[0], per[-1], vel[0], vel[-1]],
         cmap='inferno', interpolation='bilinear')
     fig.colorbar(im, ax=ax, shrink=0.7, label='Norm. amplitude')
+    _draw_coi(ax, coi, per, vel)
 
     if farfield_T is not None:
         # Per-pair far-field window from the reference curve
@@ -204,6 +216,8 @@ def plot_pair_summary(
         ax.imshow(amp.T, aspect='auto', origin='lower',
                   extent=[per[0], per[-1], vel[0], vel[-1]],
                   cmap='inferno', interpolation='bilinear')
+
+        _draw_coi(ax, panel.get('coi'), per, vel)
 
         # Far-field: per-pair (Tmin, Tmax) window when known, else the
         # per-pick curve d = ff_min * lambda (same as plot_ftan_diagnostic)

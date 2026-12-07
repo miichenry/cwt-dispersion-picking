@@ -415,6 +415,7 @@ def process_pair(sfile):
                     farfield_factor=cfg.QC_FARFIELD[0],
                     farfield_T=ff_T,
                     output_dir=cfg.OUTPUT_FIGS,
+                    coi=coi,
                     extra_info={
                         'stack': stack_label,
                         'Tmin': cfg.TMIN,
@@ -426,7 +427,7 @@ def process_pair(sfile):
             if lag == 'sym' and (not plot_comps or comp in plot_comps):
                 summary_panels.append({
                     'comp': comp, 'lag': lag,
-                    'amp': amp, 'per': per, 'vel': vel,
+                    'amp': amp, 'per': per, 'vel': vel, 'coi': coi,
                     'picks_argmax': picks_by_method.get('argmax'),
                     'picks_topo': picks_by_method.get('topology'),
                     'picks_qc': picks_qc,
