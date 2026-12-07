@@ -80,11 +80,11 @@ phase_components:
 qc_snr_min: 5.0
 qc_vbounds: [0.2, 5.0]
 qc_farfield: [3.0, 10.0]
-# Far-field, two tests applied one after the other:
-#  1. per pick (group, as Haute-Sorne): 3 <= dist/(T*U_pick) <= 10
-#  2. per pair (group AND phase): T in [Tmin_pair, Tmax_pair] from the
-#     reference, Tmax_pair = largest T with dist >= 3 * T * U_ref(T)
-qc_farfield_per_pair: true
+# Far-field per pick, as Haute-Sorne: group picks need
+# 3 <= dist/(T*U_pick) <= 10 (each pick's own U). Phase: export_phase_ff_min.
+# true would add a per-pair period window from the reference (U_ref is
+# noisy: Tmax jumps with distance), so it is off.
+qc_farfield_per_pair: false
 qc_band_edge_rungs: 1
 qc_phase_jump: 0.0
 qc_phase_ridge: false
@@ -94,7 +94,7 @@ qc_max_std: 0.2
 # ── Export (Haute-Sorne recipe) ──────────────────────────────────────────
 export_phase_vbounds: [0.2, 4.5]
 export_group_vbounds: [0.2, 3.6]
-export_phase_ff_min: null      # redundant with qc_farfield_per_pair
+export_phase_ff_min: 1.5       # dist/(c*T) >= 1.5 phase wavelengths (Haute-Sorne)
 export_band_phase: null
 export_band_group: null
 phase_bounds_file: null
