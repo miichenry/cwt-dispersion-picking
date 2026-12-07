@@ -14,7 +14,7 @@ Morlet wavelet transform following Levshin et al. (1989, 1992):
    - **Argmax**: ridge tracking at the global maximum per period with continuity enforcement (max jump between adjacent periods, minimum segment length) and far-field wavelength filtering.
    - **Topology**: all significant peaks via topological persistence (findpeaks package).
 
-3. **COI filtering** -- Picks affected by CWT edge effects (cone of influence) are removed before further processing, with the Haute-Sorne rule: the COI is interpolated onto the velocity grid, a pick with T > COI(U) is dropped, and so is every longer period after the first one dropped.
+3. **COI filtering** -- Picks affected by CWT edge effects (cone of influence) are removed before further processing: the COI is interpolated onto the velocity grid, a pick with T > COI(U) is dropped, and so is every longer period after the first one dropped.
 
 4. **G_LR0 (optional)** -- Add `GLR0` to `components` for the Rayleigh fundamental-mode trace of Nayak & Thurber (2020): phase-weighted stack (power `glr0_pws_power`, default 2) of ZZ, RR and the 90°-shifted ZR, RZ, built from the full two-sided traces before the lag split, once per stack: group picks, SNR and FTAN figures use the `stack_type` (PWS) G_LR0 and phase uses the `phase_stack_type` (linear) G_LR0, as for ZZ. Shift signs (NoisePy naming: first letter = virtual source, R along source→receiver; retrograde Rayleigh): ZR = −e·H[ZZ], RZ = +e·H[ZZ] on the causal lag, both flipped on the acausal lag, so the aligned traces are +sign(t)·H[ZR] and −sign(t)·H[RZ] (H = Hilbert transform). Checked on 40 GEONAT linear stacks (0.3–1 Hz, window dist/4–dist/1 s): mean correlation with ZZ +0.29 with these signs, −0.29 with the opposite ones. If one of the four inputs is missing from a stack, GLR0 is skipped for that stack with a warning.
 
@@ -44,7 +44,7 @@ Full QC pipeline applied sequentially:
 |------|-------------|------------|
 | **SNR** | Narrowband SNR >= threshold | Group + Phase |
 | **Velocity bounds** | U and c within plausible range | Group / Phase |
-| **Far-field** | `qc_farfield` = [3, 10]: 3 <= d/(T*U) <= 10 wavelengths with each pick's own U (Bensen et al. 2007; as Haute-Sorne), killer `farfield` | Group |
+| **Far-field** | `qc_farfield` = [ff_min, ff_max]: ff_min <= d/(T*U) <= ff_max wavelengths with each pick's own U (Bensen et al. 2007; [1.5, 20] in `geonat.yaml`), killer `farfield` | Group |
 | **Far-field per pair** (optional, `qc_farfield_per_pair: true`; off in `geonat.yaml`) | T in [Tmin_pair, Tmax_pair], applied after the per-pick test, killer `farfield_pair` | Group + Phase |
 | **Band edge** | Reject periods within N CWT rungs of Tmax | Group + Phase |
 | **c > U** | Phase velocity must exceed group velocity | Phase |
@@ -52,7 +52,7 @@ Full QC pipeline applied sequentially:
 | **Phase jump** | Optional: remove short-period side where c rises > threshold | Phase |
 | **Phase ridge** | Optional: drop pieces on wrong 2pi crest | Phase |
 
-The far-field test is per pick, as in Haute-Sorne and the old NANT code: each group pick is tested with its own measured U. Phase picks get their far-field cut at export, `export_phase_ff_min` = 1.5 phase wavelengths, d/(c·T) >= 1.5 with the measured c (the Haute-Sorne setting).
+The far-field test is per pick, as in the old NANT code: each group pick is tested with its own measured U. Phase picks get their far-field cut at export, `export_phase_ff_min` = 1.5 phase wavelengths, d/(c·T) >= 1.5 with the measured c.
 
 `qc_farfield_per_pair: true` adds, after the per-pick test, one period window per pair from the phase reference: U_ref(T) = group_from_phase(T, c_ref(T)); Tmax_pair is the largest T with dist >= ff_min·T·U_ref(T), Tmin_pair the smallest with dist <= ff_max·T·U_ref(T). It is off in `geonat.yaml` because U_ref uses the slope dc/dT of the reference, and small wiggles in c_ref give a noisy U_ref (3.6 km/s at 4 s for the GEONAT reference), so Tmax_pair jumps with distance (3.16 s at 9.5 km, 4.66 s at 9.8 km with 2λ). Smooth c_ref before turning it on. When on, both limits are written to the export CSV (`Tmin_pair`, `Tmax_pair`; NaN otherwise) and drawn as vertical dashed lines on the FTAN figures.
 
@@ -132,7 +132,7 @@ Array size, resources and conda env come from the YAML `slurm:` block. `run_pick
 Output:
 - `dispersion_csv/` -- raw group-velocity picks (one CSV per pair)
 - `disp_phase/` -- every pick (argmax + topology) with raw phase velocity and its QC verdict: `group_ok`, `phase_ok`, `group_killer`/`phase_killer` (one CSV per pair)
-- both per-pick CSVs write periods, velocities, score, SNR and `ratio_d_lambda` with 5 decimals, as the Haute-Sorne `picks.csv`, so a threshold recomputed from the CSV gives the same verdict as QC
+- both per-pick CSVs write periods, velocities, score, SNR and `ratio_d_lambda` with 5 decimals, so a threshold recomputed from the CSV gives the same verdict as QC
 - `export/` -- exported phase and group curves, one median per CWT period (QC-passed picks, Hankel correction, export velocity bounds, `max_std` branch check, `export_phase_ff_min` wavelengths, optional k3 bounds JSONs and `in_arm_band` flag); `kept=0` rows carry the `dropped_by` reason; the last columns `Tmin_pair`, `Tmax_pair` give the per-pair far-field period window (NaN when `qc_farfield_per_pair` is off)
 - `ftan_figures/` -- diagnostic FTAN + SNR + phase figures
 
