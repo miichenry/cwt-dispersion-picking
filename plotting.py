@@ -264,7 +264,29 @@ def plot_pair_summary(
         row, col = divmod(i, ncols)
         axes[row, col].set_visible(False)
 
+    # One legend for all panels (proxy artists, dark frame so the white and
+    # cyan markers stay visible)
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+    ff_label = ('far-field $T_{min}$/$T_{max}$ pair' if farfield_T is not None
+                else f'd = {ff_min:g} $\\lambda$')
+    handles = [
+        Line2D([], [], color='w', marker='x', ls='', ms=5, mew=0.8,
+               label='argmax (raw)'),
+        Line2D([], [], color='c', marker='+', ls='', ms=6, mew=0.8,
+               label='topology (raw)'),
+        Line2D([], [], color='r', marker='o', ms=3, lw=1.5,
+               label='group QC-passed'),
+        Line2D([], [], color='b', marker='s', ms=3, lw=1,
+               label='phase QC-passed'),
+        Line2D([], [], color='y', ls='--', lw=1, label=ff_label),
+        Patch(facecolor=(1, 1, 1, 0.25), edgecolor='w', hatch='//',
+              label='COI', ls=':'),
+    ]
     fig.tight_layout()
+    fig.legend(handles=handles, loc='upper center', ncol=len(handles),
+               bbox_to_anchor=(0.5, 0.0), fontsize=9, facecolor='0.3',
+               edgecolor='0.3', labelcolor='w', framealpha=1)
     fname = f'{spair}_summary.png'
     fig.savefig(os.path.join(output_dir, fname), dpi=150, bbox_inches='tight')
     plt.close(fig)
