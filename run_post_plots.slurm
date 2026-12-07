@@ -5,6 +5,8 @@
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=32G
 #SBATCH --time=03:00:00
+#SBATCH --mail-type=BEGIN,FAIL
+#SBATCH --mail-user=michail.henry@invert-geoscience.com
 #SBATCH --output="outslurm/%x_%J.out"
 
 CONFIG="${1:-}"

@@ -8,6 +8,8 @@
 #SBATCH --cpus-per-task=2
 #SBATCH --mem-per-cpu=4G
 #SBATCH --time=2-00:00:00
+#SBATCH --mail-type=BEGIN,FAIL
+#SBATCH --mail-user=michail.henry@invert-geoscience.com
 #SBATCH --output="outslurm/%x_%A_%a.out"
 #SBATCH --array=0-363
 
