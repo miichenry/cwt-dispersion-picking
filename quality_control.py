@@ -39,7 +39,7 @@ def quality_control(p, dist,
         Velocity bounds (km/s).
     farfield : tuple (min_wl, max_wl)
         Distance/wavelength range for group picks (per-pick test
-        dist/(T*U_pick), used when farfield_T is None).
+        dist/(T*U_pick), always applied; killer 'farfield').
     band_edge_rungs : int
         Number of CWT rungs from Tmax to reject.
     vave : float
@@ -52,9 +52,9 @@ def quality_control(p, dist,
         Arrival-time jump (in periods) that separates packets.
     farfield_T : tuple (Tmin_pair, Tmax_pair) or None
         Per-pair far-field period window (see farfield_period_limits).
-        When given, it replaces the per-pick test and applies to group AND
+        When given, it is applied after the per-pick test, to group AND
         phase: picks whose nominal period (T_scale if absent) lies outside
-        it fail 'farfield', whatever their own velocity.
+        it fail 'farfield_pair', whatever their own velocity.
 
     Returns
     -------
@@ -93,18 +93,20 @@ def quality_control(p, dist,
         gate('vbounds', ~((U >= lo) & (U <= hi)), ('group',))
         gate('vbounds', ~((c >= lo) & (c <= hi)), ('phase',))
 
+        # Far-field per pick (group only, as Haute-Sorne): distance/
+        # wavelength in [farfield[0], farfield[1]] with each pick's own U
+        gate('farfield',
+             ~(r >= farfield[0]) | (r > farfield[1]),
+             ('group',))
+
         if farfield_T is not None:
-            # Far-field per pair: the same period window for every pick
-            # (period = nominal_period, the one ratio_d_lambda uses)
+            # Far-field per pair, on top: the same period window for every
+            # pick, group and phase (period = nominal_period, the one
+            # ratio_d_lambda uses)
             Tp = np.asarray(p['nominal_period'] if 'nominal_period' in p
                             else p['T_scale'], dtype=float)
-            gate('farfield', ~((Tp >= farfield_T[0]) & (Tp <= farfield_T[1])))
-        else:
-            # Far-field (group only): distance/wavelength in
-            # [farfield[0], farfield[1]] with each pick's own U
-            gate('farfield',
-                 ~(r >= farfield[0]) | (r > farfield[1]),
-                 ('group',))
+            gate('farfield_pair',
+                 ~((Tp >= farfield_T[0]) & (Tp <= farfield_T[1])))
 
         # Band edge: reject periods within band_edge_rungs CWT scales of Tmax
         if 'T_scale' in p:

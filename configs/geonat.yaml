@@ -79,9 +79,11 @@ phase_components:
 # ── Quality control ──────────────────────────────────────────────────────
 qc_snr_min: 5.0
 qc_vbounds: [0.2, 5.0]
-qc_farfield: [2.0, 10.0]
-# Far-field as a per-pair period window from the reference curve:
-# Tmax_pair = largest T with dist >= 2 * T * U_ref(T) (group AND phase)
+qc_farfield: [3.0, 10.0]
+# Far-field, two tests applied one after the other:
+#  1. per pick (group, as Haute-Sorne): 3 <= dist/(T*U_pick) <= 10
+#  2. per pair (group AND phase): T in [Tmin_pair, Tmax_pair] from the
+#     reference, Tmax_pair = largest T with dist >= 3 * T * U_ref(T)
 qc_farfield_per_pair: true
 qc_band_edge_rungs: 1
 qc_phase_jump: 0.0
