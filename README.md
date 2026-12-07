@@ -14,7 +14,7 @@ Morlet wavelet transform following Levshin et al. (1989, 1992):
    - **Argmax**: ridge tracking at the global maximum per period with continuity enforcement (max jump between adjacent periods, minimum segment length) and far-field wavelength filtering.
    - **Topology**: all significant peaks via topological persistence (findpeaks package).
 
-3. **COI filtering** -- Picks affected by CWT edge effects (cone of influence) are removed before further processing.
+3. **COI filtering** -- Picks affected by CWT edge effects (cone of influence) are removed before further processing, with the Haute-Sorne rule: the COI is interpolated onto the velocity grid, a pick with T > COI(U) is dropped, and so is every longer period after the first one dropped.
 
 4. **G_LR0 (optional)** -- Add `GLR0` to `components` for the Rayleigh fundamental-mode trace of Nayak & Thurber (2020): phase-weighted stack (power `glr0_pws_power`, default 2) of ZZ, RR and the 90°-shifted ZR, RZ, built from the full two-sided traces before the lag split, once per stack: group picks, SNR and FTAN figures use the `stack_type` (PWS) G_LR0 and phase uses the `phase_stack_type` (linear) G_LR0, as for ZZ. Shift signs (NoisePy naming: first letter = virtual source, R along source→receiver; retrograde Rayleigh): ZR = −e·H[ZZ], RZ = +e·H[ZZ] on the causal lag, both flipped on the acausal lag, so the aligned traces are +sign(t)·H[ZR] and −sign(t)·H[RZ] (H = Hilbert transform). Checked on 40 GEONAT linear stacks (0.3–1 Hz, window dist/4–dist/1 s): mean correlation with ZZ +0.29 with these signs, −0.29 with the opposite ones. If one of the four inputs is missing from a stack, GLR0 is skipped for that stack with a warning.
 
@@ -44,15 +44,17 @@ Full QC pipeline applied sequentially:
 |------|-------------|------------|
 | **SNR** | Narrowband SNR >= threshold | Group + Phase |
 | **Velocity bounds** | U and c within plausible range | Group / Phase |
-| **Far-field** | 3 <= d/(T*U) <= 10 wavelengths (Bensen et al. 2007), per pick | Group |
-| **Far-field per pair** (`qc_farfield_per_pair: true`) | T in [Tmin_pair, Tmax_pair], replaces the per-pick test | Group + Phase |
+| **Far-field** | `qc_farfield` = [3, 10]: 3 <= d/(T*U) <= 10 wavelengths with each pick's own U (Bensen et al. 2007; as Haute-Sorne), killer `farfield` | Group |
+| **Far-field per pair** (optional, `qc_farfield_per_pair: true`; off in `geonat.yaml`) | T in [Tmin_pair, Tmax_pair], applied after the per-pick test, killer `farfield_pair` | Group + Phase |
 | **Band edge** | Reject periods within N CWT rungs of Tmax | Group + Phase |
 | **c > U** | Phase velocity must exceed group velocity | Phase |
 | **Scale deduplication** | One phase value per CWT scale (argmax wins) | Phase |
 | **Phase jump** | Optional: remove short-period side where c rises > threshold | Phase |
 | **Phase ridge** | Optional: drop pieces on wrong 2pi crest | Phase |
 
-With `qc_farfield_per_pair: true` the `qc_farfield` = [ff_min, ff_max] wavelength limits set one period window per pair instead of being tested with each pick's own velocity (which favours slow picks at long periods). From the phase reference, U_ref(T) = group_from_phase(T, c_ref(T)); Tmax_pair is the largest T with dist >= ff_min·T·U_ref(T), Tmin_pair the smallest with dist <= ff_max·T·U_ref(T). Outside the reference band U_ref is held flat at its nearest end value. The gate tests the pick's nominal (FTAN grid) period, so an exported T_scale can exceed Tmax_pair by under one CWT rung. Both limits are written to the export CSV (`Tmin_pair`, `Tmax_pair`; NaN in per-pick mode) and drawn as vertical dashed lines on the FTAN figures. Without a reference the per-pick test is used, with a warning. The export cut `export_phase_ff_min` is then redundant (null in `geonat.yaml`).
+The far-field test is per pick, as in Haute-Sorne and the old NANT code: each group pick is tested with its own measured U. Phase picks get their far-field cut at export, `export_phase_ff_min` = 1.5 phase wavelengths, d/(c·T) >= 1.5 with the measured c (the Haute-Sorne setting).
+
+`qc_farfield_per_pair: true` adds, after the per-pick test, one period window per pair from the phase reference: U_ref(T) = group_from_phase(T, c_ref(T)); Tmax_pair is the largest T with dist >= ff_min·T·U_ref(T), Tmin_pair the smallest with dist <= ff_max·T·U_ref(T). It is off in `geonat.yaml` because U_ref uses the slope dc/dT of the reference, and small wiggles in c_ref give a noisy U_ref (3.6 km/s at 4 s for the GEONAT reference), so Tmax_pair jumps with distance (3.16 s at 9.5 km, 4.66 s at 9.8 km with 2λ). Smooth c_ref before turning it on. When on, both limits are written to the export CSV (`Tmin_pair`, `Tmax_pair`; NaN otherwise) and drawn as vertical dashed lines on the FTAN figures.
 
 ### Export aggregation
 
@@ -60,13 +62,12 @@ After QC, picks are aggregated to one median value per CWT period: Hankel-correc
 
 ### Diagnostic figures
 
-Each station pair produces detailed multi-panel figures showing:
-- CWT/FTAN image with both raw argmax and topology picks
-- Far-field boundary (3 wavelengths line)
-- QC-filtered dispersion curve
-- Narrowband SNR curve with pass/fail regions
-- Phase velocity picks alongside group velocity
-- Summary figure with all components side by side
+Each station pair produces, for the components in `plot_components` (ZZ, TT, GLR0 in `geonat.yaml`), up to `max_figs` figures for the whole run (PNGs already in `ftan_figures/` count):
+- CWT/FTAN image with raw argmax (white ×) and topology (cyan +) picks and the QC-passed group curve (red)
+- Cone of influence: white dotted line, hatched where T > COI(U)
+- Far-field limits of the per-pick test: d = 3λ (yellow dashed, picks above are too close) and d = 10λ (yellow dash-dot, picks below are too far); with `qc_farfield_per_pair: true`, vertical Tmin_pair / Tmax_pair lines instead
+- Phase velocity (QC-passed) alongside group velocity, with the export limit d = 1.5 λ_c (grey dashed, phase above is dropped at export)
+- `<pair>_summary.png`: all plotted components side by side, with QC-passed phase on GLR0 and one shared legend (`plot_summary: true`)
 
 ## File overview
 
@@ -124,14 +125,15 @@ bash create_filelist.sh configs/geonat.yaml            # dry run: list + printed
 bash create_filelist.sh configs/geonat.yaml --submit   # submit
 ```
 
-Array size, resources and conda env come from the YAML `slurm:` block. Run it with a python that has PyYAML (e.g. after `source activate picking`).
+Array size, resources and conda env come from the YAML `slurm:` block. `run_picking.slurm` and `run_post_plots.slurm` send mail on BEGIN and FAIL (`#SBATCH --mail-type` / `--mail-user`); edit the address there. Run it with a python that has PyYAML (e.g. after `source activate picking`).
 
 ### 3. Picking (needs `phase_ref_file`)
 
 Output:
 - `dispersion_csv/` -- raw group-velocity picks (one CSV per pair)
 - `disp_phase/` -- every pick (argmax + topology) with raw phase velocity and its QC verdict: `group_ok`, `phase_ok`, `group_killer`/`phase_killer` (one CSV per pair)
-- `export/` -- exported phase and group curves, one median per CWT period (QC-passed picks, Hankel correction, export velocity bounds, `max_std` branch check, `export_phase_ff_min` wavelengths, optional k3 bounds JSONs and `in_arm_band` flag); `kept=0` rows carry the `dropped_by` reason; the last columns `Tmin_pair`, `Tmax_pair` give the per-pair far-field period window
+- both per-pick CSVs write periods, velocities, score, SNR and `ratio_d_lambda` with 5 decimals, as the Haute-Sorne `picks.csv`, so a threshold recomputed from the CSV gives the same verdict as QC
+- `export/` -- exported phase and group curves, one median per CWT period (QC-passed picks, Hankel correction, export velocity bounds, `max_std` branch check, `export_phase_ff_min` wavelengths, optional k3 bounds JSONs and `in_arm_band` flag); `kept=0` rows carry the `dropped_by` reason; the last columns `Tmin_pair`, `Tmax_pair` give the per-pair far-field period window (NaN when `qc_farfield_per_pair` is off)
 - `ftan_figures/` -- diagnostic FTAN + SNR + phase figures
 
 ### 4. Reference curves
@@ -171,7 +173,13 @@ step1 writes to `merged/`:
 - `CWT_phase_qc_merged.csv` -- every pick with phase velocity and QC verdict
 - `CWT_snr*_dlambda*.csv` -- raw group picks, including the component products
 
-step3 draws the density histograms, maps, overlaid curves and median envelopes (group from QC-passed picks, plus phase). GLR0 gets its own panels when present. step5 filters `CWT_phase_qc_merged.csv` and `CWT_export_merged.csv` across all pairs: for each component, lag and pick method, at each period, a QC-passed pick (group and phase separately) or kept export row is kept only within median − `mad_lower`·MAD … median + `mad_upper`·MAD (MAD unscaled); periods with fewer than `--min_count` picks are rejected. It writes both tables with the same names and columns to `merged/mad2-2/`: rejected picks get `group_ok`/`phase_ok` = 0 and killer `mad`, rejected export rows get `kept = 0` and `dropped_by = mad`. The filtered `mad2-2/CWT_export_merged.csv` is the inversion input after filtering. step5 then draws the step3 figures from the filtered tables into the same folder, named `<figure>_mad2-2.png` and topped with a red `POST-FILTER: median ± 2 MAD` banner, so they never overwrite or get confused with the unfiltered ones in `merged/` (an `--outdir` equal to `merged/` is refused) (product components still come from the raw table, unfiltered); `--no_plots` skips them, and step3 options given to step5 are passed through. step4 uses GLR0 by default, ZZ if GLR0 has no phase rows. step4 plots phase velocity against distance at fixed periods with the cycle-skip branches c_N = 1/(1/c0 ± N·T/r): points on those curves mean the reference chose the wrong cycle.
+step3 draws, into `merged/`:
+- `histograms_density.png`, `histograms_ZZ_by_distance.png` -- group pick density per component, and ZZ per distance quartile
+- `map_GLR0_group_velocity.png`, `map_GLR0_group_velocity_outliers.png` -- GLR0 raypaths coloured by group velocity at fixed periods, all and > 1 std (ZZ when the run has no GLR0)
+- `curves_overlaid_<comp>.png` -- QC-passed group picks (left) and exported phase curves, the inversion input (right), on the same axes, coloured by distance; at most 5000 random pairs drawn, the title gives "n of N pairs shown"
+- `median_envelope.png` -- median and 5–95 % band: group (left); QC-passed phase picks, exported curve medians and the reference (right)
+
+ step5 filters `CWT_phase_qc_merged.csv` and `CWT_export_merged.csv` across all pairs: for each component, lag and pick method, at each period, a QC-passed pick (group and phase separately) or kept export row is kept only within median − `mad_lower`·MAD … median + `mad_upper`·MAD (MAD unscaled); periods with fewer than `--min_count` picks are rejected. Unscaled, ±2 MAD is about ±1.35σ for normally distributed values: on GEONAT v2 it removed 18 % of the group picks, 19 % of the phase picks and 18 % of the exported rows, including real lateral variation at the edges, so compare with `--mad_upper 3 --mad_lower 3`. It writes both tables with the same names and columns to `merged/mad2-2/`: rejected picks get `group_ok`/`phase_ok` = 0 and killer `mad`, rejected export rows get `kept = 0` and `dropped_by = mad`. The filtered `mad2-2/CWT_export_merged.csv` is the inversion input after filtering. step5 then draws the step3 figures from the filtered tables into the same folder, named `<figure>_mad2-2.png` and topped with a red `POST-FILTER: median ± 2 MAD` banner, so they never overwrite or get confused with the unfiltered ones in `merged/` (an `--outdir` equal to `merged/` is refused); product components still come from the raw table, unfiltered; `--no_plots` skips them, and step3 options given to step5 are passed through. step4 uses GLR0 by default, ZZ if GLR0 has no phase rows. step4 plots phase velocity against distance at fixed periods with the cycle-skip branches c_N = 1/(1/c0 ± N·T/r): points on those curves mean the reference chose the wrong cycle.
 
 ## Dependencies
 
