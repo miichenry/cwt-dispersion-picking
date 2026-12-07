@@ -29,6 +29,42 @@ def _draw_coi(ax, coi, per, vel):
     ax.plot(coi, vel, 'w:', lw=1.2, label='COI', zorder=2)
 
 
+def _farfield_curves(ax, dist, per, vel, farfield, farfield_T, lw=1.5):
+    """Group far-field limits on an FTAN panel (period x group velocity).
+
+    Per-pick mode (farfield_T None): curves U = dist / (ff * T) for
+    ff = farfield[0] (near field above it) and farfield[1] (too far below).
+    Per-pair mode: vertical lines at Tmin_pair / Tmax_pair.
+    """
+    if farfield_T is not None:
+        for t in farfield_T:
+            if per[0] <= t <= per[-1]:
+                ax.axvline(t, color='y', ls='--', lw=lw, alpha=0.8)
+        return
+    T = np.linspace(per[0], per[-1], 400)
+    for ff, ls in zip(farfield, ('--', '-.')):
+        if not ff:
+            continue
+        v = dist / (ff * T)
+        ok = (v >= vel[0]) & (v <= vel[-1])
+        if ok.any():
+            ax.plot(T[ok], v[ok], color='y', ls=ls, lw=lw, alpha=0.85)
+
+
+def _farfield_handles(farfield, farfield_T):
+    """Legend entries matching _farfield_curves."""
+    from matplotlib.lines import Line2D
+    if farfield_T is not None:
+        return [Line2D([], [], color='y', ls='--', lw=1.5,
+                       label='far-field $T_{min}$/$T_{max}$ pair')]
+    h = [Line2D([], [], color='y', ls='--', lw=1.5,
+                label=f'd = {farfield[0]:g}$\\lambda$ (U above: too close)')]
+    if len(farfield) > 1 and farfield[1]:
+        h.append(Line2D([], [], color='y', ls='-.', lw=1.5,
+                        label=f'd = {farfield[1]:g}$\\lambda$ (U below: too far)'))
+    return h
+
+
 def plot_ftan_diagnostic(
     spair, dist, comp, lag, stack_method,
     amp, per, vel,
@@ -36,8 +72,9 @@ def plot_ftan_diagnostic(
     picks_topo=None,
     picks_qc=None,
     phase_picks=None,
-    farfield_factor=1.0,
+    farfield=(3.0, 10.0),
     farfield_T=None,
+    phase_ff_min=None,
     output_dir='.',
     extra_info=None,
     coi=None,
@@ -69,11 +106,14 @@ def plot_ftan_diagnostic(
         QC-filtered picks.
     phase_picks : tuple (per, c) or None
         Phase velocity picks.
-    farfield_factor : float
-        d/lambda threshold for far-field line.
+    farfield : tuple (min_wl, max_wl)
+        Group far-field limits: curves U = dist / (ff * T).
     farfield_T : tuple (Tmin_pair, Tmax_pair) or None
         Per-pair far-field period window: drawn as vertical lines instead
-        of the per-pick curve v = dist / (farfield_factor * T).
+        of the per-pick curves.
+    phase_ff_min : float or None
+        Phase far-field limit of the export: curve c = dist / (ff * T) on
+        the phase panel.
     output_dir : str
         Output directory.
     extra_info : dict or None
@@ -97,23 +137,7 @@ def plot_ftan_diagnostic(
     fig.colorbar(im, ax=ax, shrink=0.7, label='Norm. amplitude')
     _draw_coi(ax, coi, per, vel)
 
-    if farfield_T is not None:
-        # Per-pair far-field window from the reference curve
-        for t, lab in zip(farfield_T, (
-                '$T_{min}$ pair',
-                f'$T_{{max}}$ pair (d={farfield_factor:g}$\\lambda_{{ref}}$)')):
-            if per[0] <= t <= per[-1]:
-                ax.axvline(t, color='y', ls='--', lw=1.5, alpha=0.8,
-                           label=lab)
-    else:
-        # Far-field boundary: T where dist / (T * v) = farfield_factor
-        # => v = dist / (farfield_factor * T)
-        ff_T = np.linspace(per[0], per[-1], 200)
-        ff_v = dist / (farfield_factor * ff_T)
-        valid = (ff_v >= vel[0]) & (ff_v <= vel[-1])
-        if valid.any():
-            ax.plot(ff_T[valid], ff_v[valid], 'y--', lw=1.5, alpha=0.8,
-                    label=f'd/{farfield_factor:.0f}$\\lambda$')
+    _farfield_curves(ax, dist, per, vel, farfield, farfield_T)
 
     # Raw picks
     if picks_argmax is not None and len(picks_argmax[0]) > 0:
@@ -126,7 +150,7 @@ def plot_ftan_diagnostic(
     # QC-filtered picks
     if picks_qc is not None and len(picks_qc[0]) > 0:
         ax.plot(picks_qc[0], picks_qc[1], 'r-', lw=2, alpha=0.9,
-                label='QC-passed', zorder=4)
+                label='group QC-passed', zorder=4)
         ax.plot(picks_qc[0], picks_qc[1], 'ro', ms=3, zorder=4)
 
     display_name = spair.replace('_', ' - ')
@@ -137,7 +161,10 @@ def plot_ftan_diagnostic(
     ax.set_title(title, fontsize=10, fontweight='bold')
     ax.set_xlabel('Period (s)')
     ax.set_ylabel('Group velocity (km/s)')
-    ax.legend(loc='upper right', fontsize=7, framealpha=0.8)
+    handles = (ax.get_legend_handles_labels()[0]
+               + _farfield_handles(farfield, farfield_T))
+    ax.legend(handles=handles, loc='upper right', fontsize=7,
+              framealpha=0.8)
     ax.xaxis.set_minor_locator(AutoMinorLocator())
     ax.yaxis.set_minor_locator(AutoMinorLocator())
 
@@ -145,11 +172,23 @@ def plot_ftan_diagnostic(
     if has_phase:
         ax3 = axes[-1]
         pp, pc = phase_picks
-        ax3.plot(pp, pc, 'b.-', ms=5, lw=1.5, label='phase velocity')
+        ax3.plot(pp, pc, 'b.-', ms=5, lw=1.5,
+                 label='phase velocity (QC-passed)')
         # Also plot group velocity for comparison
         if picks_qc is not None and len(picks_qc[0]) > 0:
             ax3.plot(picks_qc[0], picks_qc[1], 'r.-', ms=4, lw=1,
-                     alpha=0.6, label='group velocity')
+                     alpha=0.6, label='group velocity (QC-passed)')
+        if phase_ff_min:
+            # export drops c > dist / (phase_ff_min * T)
+            lo, hi = ax3.get_ylim()
+            T = np.linspace(per[0], per[-1], 400)
+            cl = dist / (phase_ff_min * T)
+            ok = (cl >= lo) & (cl <= hi)
+            if ok.any():
+                ax3.plot(T[ok], cl[ok], color='0.4', ls='--', lw=1,
+                         label=f'd = {phase_ff_min:g}$\\lambda_c$ '
+                               '(c above: dropped at export)')
+            ax3.set_ylim(lo, hi)
         ax3.set_xlabel('Period (s)')
         ax3.set_ylabel('Velocity (km/s)')
         ax3.set_title('Phase & group velocity', fontsize=10)
@@ -167,7 +206,7 @@ def plot_pair_summary(
     spair, dist, stack_method,
     ftan_data,
     output_dir='.',
-    ff_min=1.0,
+    farfield=(3.0, 10.0),
     farfield_T=None,
 ):
     """
@@ -219,19 +258,7 @@ def plot_pair_summary(
 
         _draw_coi(ax, panel.get('coi'), per, vel)
 
-        # Far-field: per-pair (Tmin, Tmax) window when known, else the
-        # per-pick curve d = ff_min * lambda (same as plot_ftan_diagnostic)
-        if farfield_T is not None:
-            for t in farfield_T:
-                if per[0] <= t <= per[-1]:
-                    ax.axvline(t, color='y', ls='--', lw=1, alpha=0.8)
-        else:
-            ff_T = np.linspace(per[0], per[-1], 200)
-            ff_v = dist / (ff_min * ff_T)
-            valid_ff = (ff_v >= vel[0]) & (ff_v <= vel[-1])
-            if valid_ff.any():
-                ax.plot(ff_T[valid_ff], ff_v[valid_ff], 'y--', lw=1,
-                        alpha=0.7)
+        _farfield_curves(ax, dist, per, vel, farfield, farfield_T, lw=1)
 
         # Raw picks
         if panel.get('picks_argmax') and len(panel['picks_argmax'][0]) > 0:
@@ -268,8 +295,6 @@ def plot_pair_summary(
     # cyan markers stay visible)
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
-    ff_label = ('far-field $T_{min}$/$T_{max}$ pair' if farfield_T is not None
-                else f'd = {ff_min:g} $\\lambda$')
     handles = [
         Line2D([], [], color='w', marker='x', ls='', ms=5, mew=0.8,
                label='argmax (raw)'),
@@ -279,7 +304,7 @@ def plot_pair_summary(
                label='group QC-passed'),
         Line2D([], [], color='b', marker='s', ms=3, lw=1,
                label='phase QC-passed'),
-        Line2D([], [], color='y', ls='--', lw=1, label=ff_label),
+        *_farfield_handles(farfield, farfield_T),
         Patch(facecolor=(1, 1, 1, 0.25), edgecolor='w', hatch='//',
               label='COI', ls=':'),
     ]

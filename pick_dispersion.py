@@ -359,8 +359,8 @@ def process_pair(sfile):
                         continue
                     slambda = nper[iii] * gv[iii]
                     ratio = dist / slambda if slambda > 0 else 0
-                    line = (f'{nper[iii]:.1f},{gv[iii]:.2f},{score[iii]:.2f},'
-                            f'{snr_nb[iii]:.2f},{snr_bb:.2f},{ratio:.1f},'
+                    line = (f'{nper[iii]:.5f},{gv[iii]:.5f},{score[iii]:.5f},'
+                            f'{snr_nb[iii]:.5f},{snr_bb:.5f},{ratio:.5f},'
                             f'{azi:.2f},{baz:.2f},{dist:.3f},'
                             f'{lag},{comp},{gstack},{pick_method}\n')
                     fout.write(line)
@@ -412,8 +412,9 @@ def process_pair(sfile):
                     picks_topo=picks_by_method.get('topology'),
                     picks_qc=picks_qc,
                     phase_picks=phase_plot,
-                    farfield_factor=cfg.QC_FARFIELD[0],
+                    farfield=cfg.QC_FARFIELD,
                     farfield_T=ff_T,
+                    phase_ff_min=cfg.EXPORT_PHASE_FF_MIN,
                     output_dir=cfg.OUTPUT_FIGS,
                     coi=coi,
                     extra_info={
@@ -458,7 +459,7 @@ def process_pair(sfile):
         _fig_count += 1
         plot_pair_summary(spair, dist, stack_label,
                           summary_panels, output_dir=cfg.OUTPUT_FIGS,
-                          ff_min=cfg.QC_FARFIELD[0], farfield_T=ff_T)
+                          farfield=cfg.QC_FARFIELD, farfield_T=ff_T)
 
 
 PHASE_HEADER = ('period,phase_velocity,T_centroid,T_inst,T_scale,'
@@ -525,14 +526,14 @@ def _write_phase_rows(fphase, p, dist, azi, baz, lag, comp):
     """One row per pick (all pickers) with raw phase and the QC verdict."""
     for i in range(len(p['nominal_period'])):
         fphase.write(
-            f'{p["T_scale"][i]:.3f},{p["phase_velocity"][i]:.4f},'
-            f'{p["T_centroid"][i]:.3f},{p["T_inst"][i]:.3f},'
-            f'{p["T_scale"][i]:.3f},{p["group_velocity"][i]:.4f},'
-            f'{p["N_ambiguity"][i]},{p["snr_nbG"][i]:.2f},'
-            f'{p["ratio_d_lambda"][i]:.1f},'
+            f'{p["T_scale"][i]:.5f},{p["phase_velocity"][i]:.5f},'
+            f'{p["T_centroid"][i]:.5f},{p["T_inst"][i]:.5f},'
+            f'{p["T_scale"][i]:.5f},{p["group_velocity"][i]:.5f},'
+            f'{p["N_ambiguity"][i]},{p["snr_nbG"][i]:.5f},'
+            f'{p["ratio_d_lambda"][i]:.5f},'
             f'{azi:.2f},{baz:.2f},{dist:.3f},'
             f'{lag},{comp},{cfg.PHASE_STACK_TYPE},{p["pick_method"][i]},'
-            f'{p["nominal_period"][i]:.2f},{p["score"][i]:.3f},'
+            f'{p["nominal_period"][i]:.5f},{p["score"][i]:.5f},'
             f'{int(p["group_ok"][i])},{int(p["phase_ok"][i])},'
             f'{p["group_killer"][i]},{p["phase_killer"][i]}\n')
 
@@ -652,8 +653,8 @@ def _write_products(CCFdata, grid, dist, dt, azi, baz, fout,
                     continue
                 slambda = nper[iii] * gv[iii]
                 ratio = dist / slambda if slambda > 0 else 0
-                line = (f'{nper[iii]:.1f},{gv[iii]:.2f},{score[iii]:.2f},'
-                        f'{snr_nb[iii]:.2f},{snr_bb:.2f},{ratio:.1f},'
+                line = (f'{nper[iii]:.5f},{gv[iii]:.5f},{score[iii]:.5f},'
+                        f'{snr_nb[iii]:.5f},{snr_bb:.5f},{ratio:.5f},'
                         f'{azi:.2f},{baz:.2f},{dist:.3f},'
                         f'{lag_name},{comp_name},{cfg.STACK_TYPE},{pick_method}\n')
                 fout.write(line)
