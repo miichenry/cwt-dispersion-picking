@@ -10,7 +10,7 @@ project_root: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT
 cc_path: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT/data/STACK/phase_only_rma_allstack
 stationxml: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT/geonat_all.xml
 
-output_root: /home/users/h/henrymi/scratch/project/GEONAT/post/picking_CWT_v2
+output_root: /home/users/h/henrymi/scratch/project/GEONAT/post/picking_CWT_v3
 output_disp: ${output_root}/dispersion_csv
 output_phase: ${output_root}/disp_phase
 output_export: ${output_root}/export
@@ -79,9 +79,9 @@ phase_components:
 # ── Quality control ──────────────────────────────────────────────────────
 qc_snr_min: 5.0
 qc_vbounds: [0.2, 5.0]
-qc_farfield: [3.0, 10.0]
+qc_farfield: [1.5, 20.0]
 # Far-field per pick, as Haute-Sorne: group picks need
-# 3 <= dist/(T*U_pick) <= 10 (each pick's own U). Phase: export_phase_ff_min.
+# 1.5 <= dist/(T*U_pick) <= 20 (each pick's own U). Phase: export_phase_ff_min.
 # true would add a per-pair period window from the reference (U_ref is
 # noisy: Tmax jumps with distance), so it is off.
 qc_farfield_per_pair: false
