@@ -31,8 +31,7 @@ matplotlib.use('Agg')
 import config as cfg
 import cwt_dispersion as cwt
 from phase_velocity import compute_cwt, phase_for_picks
-from quality_control import (quality_control, export_curves, load_bounds,
-                             farfield_period_limits)
+from quality_control import quality_control, export_curves, load_bounds
 from plotting import plot_ftan_diagnostic, plot_pair_summary
 
 
@@ -129,25 +128,6 @@ def add_glr0(stacks):
             continue
         data['GLR0'] = build_glr0(*(data[c] for c in GLR0_INPUTS),
                                   nu=cfg.GLR0_PWS_POWER)
-
-
-def pair_farfield_T(dist, c_ref):
-    """(Tmin_pair, Tmax_pair) when QC_FARFIELD_PER_PAIR is on, else None
-    (per-pick far-field test). Falls back to per-pick without a reference."""
-    if not cfg.QC_FARFIELD_PER_PAIR:
-        return None
-    if c_ref is None or not hasattr(c_ref, 'x'):
-        print('  WARNING: qc_farfield_per_pair needs phase_ref_file; '
-              'using the per-pick far-field test')
-        return None
-    ff = farfield_period_limits(dist, c_ref.x, c_ref.y, cfg.QC_FARFIELD)
-    if not np.all(np.isfinite(ff)):
-        print('  WARNING: no far-field period window from the reference; '
-              'using the per-pick far-field test')
-        return None
-    print(f'  Far-field periods (d/lambda in {cfg.QC_FARFIELD}): '
-          f'Tmin_pair={ff[0]:.3f} s, Tmax_pair={ff[1]:.3f} s')
-    return ff
 
 
 def _read_ref(path):
@@ -257,7 +237,6 @@ def process_pair(sfile):
     if cfg.DO_PHASE and not set(cfg.PHASE_COMPONENTS) & set(cfg.COMPONENTS):
         print(f'  WARNING: no phase_components {cfg.PHASE_COMPONENTS} in '
               f'components -- no phase velocities')
-    ff_T = pair_farfield_T(dist, c_ref)
     phase_bounds = load_bounds(cfg.PHASE_BOUNDS_FILE)
     group_bounds = load_bounds(cfg.GROUP_BOUNDS_FILE)
 
@@ -373,13 +352,12 @@ def process_pair(sfile):
                 # CWT period/scale (group QC + export) with NaN phase
                 qc_table = _phase_qc(
                     phase_lags[lag], dist, dt, picks_full,
-                    c_ref if comp in cfg.PHASE_COMPONENTS else None, ff_T)
+                    c_ref if comp in cfg.PHASE_COMPONENTS else None)
                 if qc_table is not None:
                     _write_phase_rows(fphase, qc_table, dist, azi, baz,
                                       lag, comp)
                     _write_export_rows(fexport, qc_table, dist, lag, comp,
-                                       phase_bounds, group_bounds, gstack,
-                                       ff_T)
+                                       phase_bounds, group_bounds, gstack)
             picks_qc = None
             if qc_table is not None:
                 okq = ((qc_table['pick_method'] == 'argmax') &
@@ -413,7 +391,6 @@ def process_pair(sfile):
                     picks_qc=picks_qc,
                     phase_picks=phase_plot,
                     farfield=cfg.QC_FARFIELD,
-                    farfield_T=ff_T,
                     phase_ff_min=cfg.EXPORT_PHASE_FF_MIN,
                     output_dir=cfg.OUTPUT_FIGS,
                     coi=coi,
@@ -441,7 +418,7 @@ def process_pair(sfile):
     if cfg.DO_PRODUCTS and grid is not None:
         _write_products(CCFdata, grid, dist, dt, azi, baz,
                         fout, summary_panels, fexport=fexport,
-                        group_bounds=group_bounds, ff_T=ff_T)
+                        group_bounds=group_bounds)
 
     fout.close()
     print(f'Wrote group picks: {dcfile}')
@@ -459,7 +436,7 @@ def process_pair(sfile):
         _fig_count += 1
         plot_pair_summary(spair, dist, stack_label,
                           summary_panels, output_dir=cfg.OUTPUT_FIGS,
-                          farfield=cfg.QC_FARFIELD, farfield_T=ff_T)
+                          farfield=cfg.QC_FARFIELD)
 
 
 PHASE_HEADER = ('period,phase_velocity,T_centroid,T_inst,T_scale,'
@@ -469,11 +446,10 @@ PHASE_HEADER = ('period,phase_velocity,T_centroid,T_inst,T_scale,'
                 'nominal_period,score,group_ok,phase_ok,'
                 'group_killer,phase_killer\n')
 EXPORT_HEADER = ('kind,period,velocity,std,count,dropped_by,in_arm_band,'
-                 'kept,distance,lag,component,stack_method,'
-                 'Tmin_pair,Tmax_pair\n')
+                 'kept,distance,lag,component,stack_method\n')
 
 
-def _phase_qc(ccf_phase, dist, dt, picks_full, c_ref, ff_T=None):
+def _phase_qc(ccf_phase, dist, dt, picks_full, c_ref):
     """Phase velocity for every picker's picks, then QC on the whole set.
 
     ccf_phase : lag trace from PHASE_STACK_TYPE (e.g. the linear stack);
@@ -481,8 +457,7 @@ def _phase_qc(ccf_phase, dist, dt, picks_full, c_ref, ff_T=None):
     SNR) come from the STACK_TYPE FTAN image.
     picks_full : {method: (per, gv, score, snr_nb)}. Returns the QC'd pick
     table (dict of aligned arrays) or None. Phase velocities are raw (no
-    Hankel correction); the export applies it. ff_T: per-pair far-field
-    period window (None = per-pick test). c_ref None: no phase (NaN,
+    Hankel correction); the export applies it. c_ref None: no phase (NaN,
     phase_ok False), group QC unchanged.
     """
     try:
@@ -515,8 +490,7 @@ def _phase_qc(ccf_phase, dist, dt, picks_full, c_ref, ff_T=None):
             vave=cfg.VAVE,
             phase_jump=cfg.QC_PHASE_JUMP,
             phase_ridge=cfg.QC_PHASE_RIDGE,
-            packet_periods=cfg.QC_PACKET_PERIODS,
-            farfield_T=ff_T)
+            packet_periods=cfg.QC_PACKET_PERIODS)
     except Exception as e:
         print(f'  Phase/QC failed: {e}')
         return None
@@ -539,7 +513,7 @@ def _write_phase_rows(fphase, p, dist, azi, baz, lag, comp):
 
 
 def _write_export_rows(fexport, p, dist, lag, comp,
-                       phase_bounds, group_bounds, gstack=None, ff_T=None):
+                       phase_bounds, group_bounds, gstack=None):
     """Exported phase and group curves (one value per CWT period).
 
     stack_method is PHASE_STACK_TYPE for phase rows, gstack (default
@@ -556,16 +530,13 @@ def _write_export_rows(fexport, p, dist, lag, comp,
         phase_bounds=phase_bounds, group_bounds=group_bounds,
         hankel=cfg.DO_HANKEL)
     _write_curve_rows(fexport, (('phase', ph), ('group', gr)), dist, lag, comp,
-                      gstack, ff_T)
+                      gstack)
 
 
-def _write_curve_rows(fexport, curves, dist, lag, comp, gstack=None,
-                      ff_T=None):
-    """Export rows; Tmin_pair/Tmax_pair = per-pair far-field period
-    window (nan when the per-pick test is used)."""
+def _write_curve_rows(fexport, curves, dist, lag, comp, gstack=None):
+    """Export rows, one per CWT period (kept or with dropped_by)."""
     stack = {'phase': cfg.PHASE_STACK_TYPE,
              'group': gstack or cfg.STACK_TYPE}
-    tmin, tmax = ff_T if ff_T is not None else (np.nan, np.nan)
     for kind, cur in curves:
         for i in range(len(cur['period'])):
             why = cur['dropped_by'][i]
@@ -573,13 +544,11 @@ def _write_curve_rows(fexport, curves, dist, lag, comp, gstack=None,
                 f'{kind},{cur["period"][i]:.5f},{cur["velocity"][i]:.5f},'
                 f'{cur["std"][i]:.5f},{int(cur["count"][i])},{why},'
                 f'{int(cur["in_arm_band"][i])},{int(why == "")},'
-                f'{dist:.3f},{lag},{comp},{stack[kind]},'
-                f'{tmin:.4f},{tmax:.4f}\n')
+                f'{dist:.3f},{lag},{comp},{stack[kind]}\n')
 
 
 def _write_products(CCFdata, grid, dist, dt, azi, baz, fout,
-                    summary_panels, fexport=None, group_bounds=None,
-                    ff_T=None):
+                    summary_panels, fexport=None, group_bounds=None):
     """Compute geometric-mean component products and write picks.
 
     grid : (per, vel) axes shared by all FTAN images in CCFdata.
@@ -676,14 +645,13 @@ def _write_products(CCFdata, grid, dist, dt, azi, baz, fout,
             q = quality_control(
                 q, dist, snr_min=cfg.QC_SNR_MIN, qc_vbounds=cfg.QC_VBOUNDS,
                 farfield=cfg.QC_FARFIELD,
-                band_edge_rungs=cfg.QC_BAND_EDGE_RUNGS, vave=cfg.VAVE,
-                farfield_T=ff_T)
+                band_edge_rungs=cfg.QC_BAND_EDGE_RUNGS, vave=cfg.VAVE)
             _, gr = export_curves(
                 q, dist, group_vbounds=cfg.EXPORT_GROUP_VBOUNDS,
                 max_std=cfg.QC_MAX_STD, band_group=cfg.EXPORT_BAND_GROUP,
                 group_bounds=group_bounds, hankel=False)
             _write_curve_rows(fexport, (('group', gr),), dist, lag_name,
-                              comp_name, ff_T=ff_T)
+                              comp_name)
 
         plot_comps = getattr(cfg, 'PLOT_COMPONENTS', None)
         if not plot_comps or comp_name in plot_comps:

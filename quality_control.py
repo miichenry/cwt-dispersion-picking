@@ -20,8 +20,7 @@ def quality_control(p, dist,
                     vave=3.0,
                     phase_jump=0.0,
                     phase_ridge=False,
-                    packet_periods=1.0,
-                    farfield_T=None):
+                    packet_periods=1.0):
     """
     Flag each pick: group_ok / phase_ok and the first gate that failed.
 
@@ -50,12 +49,6 @@ def quality_control(p, dist,
         Drop phase pieces on wrong 2pi crest (False = off).
     packet_periods : float
         Arrival-time jump (in periods) that separates packets.
-    farfield_T : tuple (Tmin_pair, Tmax_pair) or None
-        Per-pair far-field period window (see farfield_period_limits).
-        When given, it is applied after the per-pick test, to group AND
-        phase: picks whose nominal period (T_scale if absent) lies outside
-        it fail 'farfield_pair', whatever their own velocity.
-
     Returns
     -------
     p : dict
@@ -93,29 +86,20 @@ def quality_control(p, dist,
         gate('vbounds', ~((U >= lo) & (U <= hi)), ('group',))
         gate('vbounds', ~((c >= lo) & (c <= hi)), ('phase',))
 
-        # Far-field per pick (group only, as Haute-Sorne): distance/
-        # wavelength in [farfield[0], farfield[1]] with each pick's own U
+        # Far-field per pick (group only): distance/wavelength in
+        # [farfield[0], farfield[1]] with each pick's own U
         gate('farfield',
              ~(r >= farfield[0]) | (r > farfield[1]),
              ('group',))
-
-        if farfield_T is not None:
-            # Far-field per pair, on top: the same period window for every
-            # pick, group and phase (period = nominal_period, the one
-            # ratio_d_lambda uses)
-            Tp = np.asarray(p['nominal_period'] if 'nominal_period' in p
-                            else p['T_scale'], dtype=float)
-            gate('farfield_pair',
-                 ~((Tp >= farfield_T[0]) & (Tp <= farfield_T[1])))
 
         # Band edge: reject periods within band_edge_rungs CWT scales of Tmax
         if 'T_scale' in p:
             T_scale = np.asarray(p['T_scale'], dtype=float)
             rung = 2.0 ** (1.0 / 12.0)  # CWT scale ratio
-            Tmax_pair = dist / vave
+            T_band = dist / vave  # longest period that fits in the trace
             gate('band_edge',
                  np.isfinite(T_scale) &
-                 (T_scale * rung ** band_edge_rungs > Tmax_pair))
+                 (T_scale * rung ** band_edge_rungs > T_band))
 
         # Phase must be faster than group
         gate('phase_phys', ~(c > U), ('phase',))
@@ -172,49 +156,6 @@ def quality_control(p, dist,
         group_ok=g_ok, phase_ok=p_ok,
         group_killer=g_kill, phase_killer=p_kill)
     return p
-
-
-# ── Far-field period window per pair ────────────────────────────────────────
-
-def farfield_period_limits(dist, T_ref, c_ref, farfield):
-    """
-    Per-pair far-field period window from a reference phase curve.
-
-    U_ref(T) = group_from_phase(T, c_ref(T)) and lambda(T) = T * U_ref(T).
-    Tmax_pair is the largest T with dist >= farfield[0] * lambda(T);
-    Tmin_pair the smallest T with dist <= farfield[1] * lambda(T).
-    Outside the reference band U_ref is held flat at its nearest end value
-    (np.interp extrapolation), so lambda grows linearly with T there.
-
-    Parameters
-    ----------
-    dist : float
-        Inter-station distance (km).
-    T_ref, c_ref : arrays
-        Reference periods (s) and phase velocities (km/s).
-    farfield : tuple (min_wl, max_wl)
-
-    Returns
-    -------
-    (Tmin_pair, Tmax_pair) in s; (nan, nan) if U_ref cannot be formed.
-    """
-    from phase_velocity import group_from_phase
-    T_ref = np.asarray(T_ref, dtype=float)
-    U_ref = group_from_phase(T_ref, np.asarray(c_ref, dtype=float))
-    ok = np.isfinite(U_ref) & (U_ref > 0)
-    if ok.sum() < 2:
-        return np.nan, np.nan
-    o = np.argsort(T_ref[ok])
-    Tr, Ur = T_ref[ok][o], U_ref[ok][o]
-    # dense log grid (relative step ~1e-4) well beyond any useful band
-    T = np.geomspace(1e-3, 1e4, 160001)
-    lam = T * np.interp(T, Tr, Ur)  # flat U_ref outside [Tr[0], Tr[-1]]
-    lo, hi = farfield
-    near = np.where(dist >= lo * lam)[0]
-    far = np.where(dist <= hi * lam)[0] if hi else np.arange(len(T))
-    Tmax = T[near[-1]] if len(near) else np.nan
-    Tmin = T[far[0]] if len(far) else np.nan
-    return float(Tmin), float(Tmax)
 
 
 # ── Ridge keep (crest-jump filter) ──────────────────────────────────────────

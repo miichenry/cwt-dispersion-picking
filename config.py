@@ -112,11 +112,7 @@ PHASE_COMPONENTS = ['GLR0']
 QC_SNR_MIN = 5.0
 QC_VBOUNDS = (0.2, 5.0)
 QC_FARFIELD = (3.0, 10.0)
-# Far-field: the per-pick test dist/(T*U_pick) in QC_FARFIELD (group only)
-# always runs. True adds a per-pair period window [Tmin_pair, Tmax_pair]
-# where dist = ff * T * U_ref(T) (U_ref from the phase reference curve),
-# for group AND phase (killer 'farfield_pair').
-QC_FARFIELD_PER_PAIR = False
+# Far-field: per pick, group only, dist/(T*U_pick) in QC_FARFIELD
 QC_BAND_EDGE_RUNGS = 1
 QC_PHASE_JUMP = 0.0
 QC_PHASE_RIDGE = False
@@ -204,7 +200,6 @@ _YAML_MAP = {
     'qc_snr_min':         'QC_SNR_MIN',
     'qc_vbounds':         'QC_VBOUNDS',
     'qc_farfield':        'QC_FARFIELD',
-    'qc_farfield_per_pair': 'QC_FARFIELD_PER_PAIR',
     'qc_band_edge_rungs': 'QC_BAND_EDGE_RUNGS',
     'qc_phase_jump':      'QC_PHASE_JUMP',
     'qc_phase_ridge':     'QC_PHASE_RIDGE',

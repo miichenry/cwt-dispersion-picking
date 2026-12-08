@@ -65,8 +65,7 @@ do_products: true
 do_phase: true
 # GEONAT reference: median c(T) of QC-passed G_LR0 phase picks from a
 # 200-pair test run (random pairs, 129 source stations), 0.21-5.16 s.
-# Chooses the cycle N (one per continuous pick segment) and sets the
-# per-pair far-field window through U_ref = group_from_phase(c_ref).
+# Chooses the cycle N (one per continuous pick segment).
 phase_ref_file: /home/users/h/henrymi/cwt-dispersion-picking/refs/c_ref_geonat_glr0_test200.dat
 phase_ref_fallback: null
 phase_ref_min_pairs: 3
@@ -80,11 +79,8 @@ phase_components:
 qc_snr_min: 5.0
 qc_vbounds: [0.2, 5.0]
 qc_farfield: [1.5, 20.0]
-# Far-field per pick, as Haute-Sorne: group picks need
-# 1.5 <= dist/(T*U_pick) <= 20 (each pick's own U). Phase: export_phase_ff_min.
-# true would add a per-pair period window from the reference (U_ref is
-# noisy: Tmax jumps with distance), so it is off.
-qc_farfield_per_pair: false
+# Far-field per pick, group only: 1.5 <= dist/(T*U_pick) <= 20 with each
+# pick's own U. Phase: export_phase_ff_min.
 qc_band_edge_rungs: 1
 qc_phase_jump: 0.0
 qc_phase_ridge: false
@@ -94,7 +90,7 @@ qc_max_std: 0.2
 # ── Export (Haute-Sorne recipe) ──────────────────────────────────────────
 export_phase_vbounds: [0.2, 4.5]
 export_group_vbounds: [0.2, 3.6]
-export_phase_ff_min: 1.5       # dist/(c*T) >= 1.5 phase wavelengths (Haute-Sorne)
+export_phase_ff_min: 1.5       # dist/(c*T) >= 1.5 phase wavelengths
 export_band_phase: null
 export_band_group: null
 phase_bounds_file: null

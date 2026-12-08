@@ -444,49 +444,22 @@ def test_build_glr0():
     assert np.corrcoef(g_n[win], w[win])[0, 1] > 0.8
 
 
-def test_farfield_period_limits():
-    """Tmax_pair = d/(ff_min*U), Tmin_pair = d/(ff_max*U) for constant c;
-    the ref curve is held flat outside its band."""
-    from quality_control import farfield_period_limits
-    T = np.linspace(1.0, 2.0, 11)
-    tmin, tmax = farfield_period_limits(10.0, T, np.full(11, 2.0),
-                                        (2.0, 10.0))
-    assert abs(tmax - 2.5) < 1e-3 and abs(tmin - 0.5) < 1e-3, (tmin, tmax)
-    # dispersive c: dist >= 2*T*U_ref(T) at Tmax, fails just above
-    from phase_velocity import group_from_phase
-    T = np.linspace(0.2, 5.0, 49)
-    c = 1.0 + 0.3 * T
-    _, tmax = farfield_period_limits(8.0, T, c, (2.0, 10.0))
-    U = np.interp(tmax, T, group_from_phase(T, c))
-    assert abs(8.0 - 2.0 * tmax * U) < 0.01, (tmax, U)
-
-
-def test_quality_control_farfield_per_pair():
-    """The per-pick test (own U) always runs on group; with farfield_T a
-    pick beyond Tmax_pair also fails 'farfield_pair' for group and phase."""
+def test_quality_control_farfield_per_pick():
+    """Far-field is per pick on group only, with each pick's own U:
+    ratio d/(T*U) outside farfield fails 'farfield'; phase is untouched."""
     from quality_control import quality_control
     T = np.array([1.0, 2.0, 3.0, 3.0])
-    U = np.array([1.0, 1.0, 0.3, 1.0])  # slow pick at 3 s: d/(TU) = 11
+    U = np.array([1.0, 1.0, 0.3, 1.0])
     p = {'group_velocity': U, 'phase_velocity': U * 1.3,
-         'snr_nbG': np.full(4, 20.0), 'ratio_d_lambda': 10.0 / (T * U),
-         'T_scale': T, 'nominal_period': T, 'pick_method': np.array(['argmax'] * 4),
-         'score': np.ones(4)}
+         'snr_nbG': np.full(4, 20.0),
+         'ratio_d_lambda': np.array([10., 5., 1.5, 13.]),
+         'T_scale': T, 'nominal_period': T,
+         'pick_method': np.array(['argmax'] * 4), 'score': np.ones(4)}
     q = quality_control(dict(p), 10.0, farfield=(2.0, 12.0), vave=1.0,
                         band_edge_rungs=0)
-    assert q['group_ok'][2], 'per-pick test keeps the slow pick'
-    q = quality_control(dict(p), 10.0, farfield=(2.0, 12.0), vave=1.0,
-                        band_edge_rungs=0, farfield_T=(0.5, 2.5))
     assert list(q['group_ok']) == [True, True, False, False], q['group_ok']
-    assert list(q['phase_ok']) == [True, True, False, False], q['phase_ok']
-    assert q['group_killer'][2] == 'farfield_pair' == q['phase_killer'][3]
-    # a pick inside the pair window but too few own wavelengths: per-pick
-    q = quality_control(dict(p), 10.0, farfield=(2.0, 12.0), vave=1.0,
-                        band_edge_rungs=0, farfield_T=(0.5, 20.0))
-    q2 = quality_control(dict(p, ratio_d_lambda=np.array([10., 5., 1.5, 3.3])),
-                         10.0, farfield=(2.0, 12.0), vave=1.0,
-                         band_edge_rungs=0, farfield_T=(0.5, 20.0))
-    assert q['group_ok'][2] and not q2['group_ok'][2]
-    assert q2['group_killer'][2] == 'farfield' and q2['phase_ok'][2]
+    assert q['group_killer'][2] == 'farfield' == q['group_killer'][3]
+    assert q['phase_ok'][2] and q['phase_ok'][3], q['phase_ok']
 
 
 def test_phase_components_group_only():

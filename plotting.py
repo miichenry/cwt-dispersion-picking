@@ -29,18 +29,11 @@ def _draw_coi(ax, coi, per, vel):
     ax.plot(coi, vel, 'w:', lw=1.2, label='COI', zorder=2)
 
 
-def _farfield_curves(ax, dist, per, vel, farfield, farfield_T, lw=1.5):
-    """Group far-field limits on an FTAN panel (period x group velocity).
-
-    Per-pick mode (farfield_T None): curves U = dist / (ff * T) for
-    ff = farfield[0] (near field above it) and farfield[1] (too far below).
-    Per-pair mode: vertical lines at Tmin_pair / Tmax_pair.
+def _farfield_curves(ax, dist, per, vel, farfield, lw=1.5):
+    """Group far-field limits on an FTAN panel (period x group velocity):
+    curves U = dist / (ff * T) for ff = farfield[0] (near field above it)
+    and farfield[1] (too far below).
     """
-    if farfield_T is not None:
-        for t in farfield_T:
-            if per[0] <= t <= per[-1]:
-                ax.axvline(t, color='y', ls='--', lw=lw, alpha=0.8)
-        return
     T = np.linspace(per[0], per[-1], 400)
     for ff, ls in zip(farfield, ('--', '-.')):
         if not ff:
@@ -51,12 +44,9 @@ def _farfield_curves(ax, dist, per, vel, farfield, farfield_T, lw=1.5):
             ax.plot(T[ok], v[ok], color='y', ls=ls, lw=lw, alpha=0.85)
 
 
-def _farfield_handles(farfield, farfield_T):
+def _farfield_handles(farfield):
     """Legend entries matching _farfield_curves."""
     from matplotlib.lines import Line2D
-    if farfield_T is not None:
-        return [Line2D([], [], color='y', ls='--', lw=1.5,
-                       label='far-field $T_{min}$/$T_{max}$ pair')]
     h = [Line2D([], [], color='y', ls='--', lw=1.5,
                 label=f'd = {farfield[0]:g}$\\lambda$ (U above: too close)')]
     if len(farfield) > 1 and farfield[1]:
@@ -73,7 +63,6 @@ def plot_ftan_diagnostic(
     picks_qc=None,
     phase_picks=None,
     farfield=(3.0, 10.0),
-    farfield_T=None,
     phase_ff_min=None,
     output_dir='.',
     extra_info=None,
@@ -108,9 +97,6 @@ def plot_ftan_diagnostic(
         Phase velocity picks.
     farfield : tuple (min_wl, max_wl)
         Group far-field limits: curves U = dist / (ff * T).
-    farfield_T : tuple (Tmin_pair, Tmax_pair) or None
-        Per-pair far-field period window: drawn as vertical lines instead
-        of the per-pick curves.
     phase_ff_min : float or None
         Phase far-field limit of the export: curve c = dist / (ff * T) on
         the phase panel.
@@ -137,7 +123,7 @@ def plot_ftan_diagnostic(
     fig.colorbar(im, ax=ax, shrink=0.7, label='Norm. amplitude')
     _draw_coi(ax, coi, per, vel)
 
-    _farfield_curves(ax, dist, per, vel, farfield, farfield_T)
+    _farfield_curves(ax, dist, per, vel, farfield)
 
     # Raw picks
     if picks_argmax is not None and len(picks_argmax[0]) > 0:
@@ -162,7 +148,7 @@ def plot_ftan_diagnostic(
     ax.set_xlabel('Period (s)')
     ax.set_ylabel('Group velocity (km/s)')
     handles = (ax.get_legend_handles_labels()[0]
-               + _farfield_handles(farfield, farfield_T))
+               + _farfield_handles(farfield))
     ax.legend(handles=handles, loc='upper right', fontsize=7,
               framealpha=0.8)
     ax.xaxis.set_minor_locator(AutoMinorLocator())
@@ -207,7 +193,6 @@ def plot_pair_summary(
     ftan_data,
     output_dir='.',
     farfield=(3.0, 10.0),
-    farfield_T=None,
 ):
     """
     Multi-panel summary figure for one station pair across all components.
@@ -258,7 +243,7 @@ def plot_pair_summary(
 
         _draw_coi(ax, panel.get('coi'), per, vel)
 
-        _farfield_curves(ax, dist, per, vel, farfield, farfield_T, lw=1)
+        _farfield_curves(ax, dist, per, vel, farfield, lw=1)
 
         # Raw picks
         if panel.get('picks_argmax') and len(panel['picks_argmax'][0]) > 0:
@@ -304,7 +289,7 @@ def plot_pair_summary(
                label='group QC-passed'),
         Line2D([], [], color='b', marker='s', ms=3, lw=1,
                label='phase QC-passed'),
-        *_farfield_handles(farfield, farfield_T),
+        *_farfield_handles(farfield),
         Patch(facecolor=(1, 1, 1, 0.25), edgecolor='w', hatch='//',
               label='COI', ls=':'),
     ]

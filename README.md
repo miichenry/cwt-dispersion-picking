@@ -45,8 +45,7 @@ Full QC pipeline applied sequentially:
 | **SNR** | Narrowband SNR >= threshold | Group + Phase |
 | **Velocity bounds** | U and c within plausible range | Group / Phase |
 | **Far-field** | `qc_farfield` = [ff_min, ff_max]: ff_min <= d/(T*U) <= ff_max wavelengths with each pick's own U (Bensen et al. 2007; [1.5, 20] in `geonat.yaml`), killer `farfield` | Group |
-| **Far-field per pair** (optional, `qc_farfield_per_pair: true`; off in `geonat.yaml`) | T in [Tmin_pair, Tmax_pair], applied after the per-pick test, killer `farfield_pair` | Group + Phase |
-| **Band edge** | Reject periods within N CWT rungs of Tmax | Group + Phase |
+| **Band edge** | Reject periods within N CWT rungs of d/vave (the longest period that fits in the trace) | Group + Phase |
 | **c > U** | Phase velocity must exceed group velocity | Phase |
 | **Scale deduplication** | One phase value per CWT scale (argmax wins) | Phase |
 | **Phase jump** | Optional: remove short-period side where c rises > threshold | Phase |
@@ -54,7 +53,7 @@ Full QC pipeline applied sequentially:
 
 The far-field test is per pick, as in the old NANT code: each group pick is tested with its own measured U. Phase picks get their far-field cut at export, `export_phase_ff_min` = 1.5 phase wavelengths, d/(c·T) >= 1.5 with the measured c.
 
-`qc_farfield_per_pair: true` adds, after the per-pick test, one period window per pair from the phase reference: U_ref(T) = group_from_phase(T, c_ref(T)); Tmax_pair is the largest T with dist >= ff_min·T·U_ref(T), Tmin_pair the smallest with dist <= ff_max·T·U_ref(T). It is off in `geonat.yaml` because U_ref uses the slope dc/dT of the reference, and small wiggles in c_ref give a noisy U_ref (3.6 km/s at 4 s for the GEONAT reference), so Tmax_pair jumps with distance (3.16 s at 9.5 km, 4.66 s at 9.8 km with 2λ). Smooth c_ref before turning it on. When on, both limits are written to the export CSV (`Tmin_pair`, `Tmax_pair`; NaN otherwise) and drawn as vertical dashed lines on the FTAN figures.
+There is no per-pair period window: the reference curve only chooses the 2π branch of the phase.
 
 ### Export aggregation
 
@@ -63,9 +62,9 @@ After QC, picks are aggregated to one median value per CWT period: Hankel-correc
 ### Diagnostic figures
 
 Each station pair produces, for the components in `plot_components` (ZZ, TT, GLR0 in `geonat.yaml`), up to `max_figs` figures for the whole run (PNGs already in `ftan_figures/` count):
-- CWT/FTAN image with raw argmax (white ×) and topology (cyan +) picks and the QC-passed group curve (red)
+- CWT/FTAN image with raw argmax (blue ×) and topology (cyan +) picks and the QC-passed group curve (red)
 - Cone of influence: white dotted line, hatched where T > COI(U)
-- Far-field limits of the per-pick test: d = 3λ (yellow dashed, picks above are too close) and d = 10λ (yellow dash-dot, picks below are too far); with `qc_farfield_per_pair: true`, vertical Tmin_pair / Tmax_pair lines instead
+- Far-field limits of the per-pick test: d = ff_min·λ (yellow dashed, picks above are too close) and d = ff_max·λ (yellow dash-dot, picks below are too far)
 - Phase velocity (QC-passed) alongside group velocity, with the export limit d = 1.5 λ_c (grey dashed, phase above is dropped at export)
 - `<pair>_summary.png`: all plotted components side by side, with QC-passed phase on GLR0 and one shared legend (`plot_summary: true`)
 
@@ -133,7 +132,7 @@ Output:
 - `dispersion_csv/` -- raw group-velocity picks (one CSV per pair)
 - `disp_phase/` -- every pick (argmax + topology) with raw phase velocity and its QC verdict: `group_ok`, `phase_ok`, `group_killer`/`phase_killer` (one CSV per pair)
 - both per-pick CSVs write periods, velocities, score, SNR and `ratio_d_lambda` with 5 decimals, so a threshold recomputed from the CSV gives the same verdict as QC
-- `export/` -- exported phase and group curves, one median per CWT period (QC-passed picks, Hankel correction, export velocity bounds, `max_std` branch check, `export_phase_ff_min` wavelengths, optional k3 bounds JSONs and `in_arm_band` flag); `kept=0` rows carry the `dropped_by` reason; the last columns `Tmin_pair`, `Tmax_pair` give the per-pair far-field period window (NaN when `qc_farfield_per_pair` is off)
+- `export/` -- exported phase and group curves, one median per CWT period (QC-passed picks, Hankel correction, export velocity bounds, `max_std` branch check, `export_phase_ff_min` wavelengths, optional k3 bounds JSONs and `in_arm_band` flag); `kept=0` rows carry the `dropped_by` reason
 - `ftan_figures/` -- diagnostic FTAN + SNR + phase figures
 
 ### 4. Reference curves
