@@ -10,20 +10,23 @@ project_root: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT
 cc_path: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT/data/STACK/phase_only_rma_allstack
 stationxml: /srv/beegfs/scratch/users/h/henrymi/project/GEONAT/geonat_all.xml
 
-output_root: /home/users/h/henrymi/scratch/project/GEONAT/post/picking_CWT
+output_root: /home/users/h/henrymi/scratch/project/GEONAT/post/picking_CWT_v3
 output_disp: ${output_root}/dispersion_csv
 output_phase: ${output_root}/disp_phase
+output_export: ${output_root}/export
 output_figs: ${output_root}/ftan_figures
 output_merged: ${output_root}/merged
 
 network: SS
-stack_type: Allstack_pws
+stack_type: Allstack_pws              # group velocity (FTAN, picks, SNR)
+phase_stack_type: Allstack_linear     # phase velocity measured on this stack
+glr0_pws_power: 2.0                   # PWS power for G_LR0 (Nayak & Thurber 2020)
 
 # ── CWT / FTAN parameters ─────────────────────────────────────────────────
 tmin: 0.1
 dt_period: 0.1
 vg_min: 0.2
-vg_max: 4.0
+vg_max: 5.0
 dvel: 0.01
 vave: 3.0
 
@@ -35,7 +38,7 @@ pick_methods:
 maxgap: 20
 min_seg: 5
 minlambda: 1.0
-topology_limit: 0.3
+topology_limit: 0.6
 
 # ── SNR parameters ────────────────────────────────────────────────────────
 snr_alpha: 5
@@ -49,6 +52,7 @@ components:
   - RZ
   - ZR
   - TT
+  - GLR0       # derived: G_LR0 from ZZ, RR, ZR, RZ of each stack (group PWS, phase linear)
 
 lag_types:
   - pos
@@ -59,32 +63,47 @@ do_products: true
 
 # ── Phase velocity (Bensen et al. 2007) ──────────────────────────────────
 do_phase: true
-phase_c_min: 0.3
-phase_c_max: 3.5
-phase_snr_thresh_db: 5.0
-phase_ref_file: null
+# GEONAT reference: median c(T) of QC-passed G_LR0 phase picks from a
+# 200-pair test run (random pairs, 129 source stations), 0.21-5.16 s.
+# Chooses the cycle N (one per continuous pick segment).
+phase_ref_file: /home/users/h/henrymi/cwt-dispersion-picking/refs/c_ref_geonat_glr0_test200.dat
 phase_ref_fallback: null
 phase_ref_min_pairs: 3
 do_hankel: true
+# Phase velocity only on G_LR0, as in the legacy phase code; the other components
+# keep group picks/QC/export (phase NaN). Also the pass-2 reference set.
+phase_components:
+  - GLR0
 
 # ── Quality control ──────────────────────────────────────────────────────
 qc_snr_min: 5.0
 qc_vbounds: [0.2, 5.0]
-qc_farfield: [3.0, 10.0]
+qc_farfield: [1.5, 20.0]
+# Far-field per pick, group only: 1.5 <= dist/(T*U_pick) <= 20 with each
+# pick's own U. Phase: export_phase_ff_min.
 qc_band_edge_rungs: 1
-qc_phase_gt_group: true
-qc_scale_dedupe: true
 qc_phase_jump: 0.0
 qc_phase_ridge: false
 qc_packet_periods: 1.0
 qc_max_std: 0.2
 
+# ── Export (legacy recipe) ──────────────────────────────────────────
+export_phase_vbounds: [0.2, 4.5]
+export_group_vbounds: [0.2, 3.6]
+export_phase_ff_min: 1.5       # dist/(c*T) >= 1.5 phase wavelengths
+export_band_phase: null
+export_band_group: null
+phase_bounds_file: null
+group_bounds_file: null
+
 # ── Diagnostic figures ───────────────────────────────────────────────────
 plot_ftan: true
-max_figs: 200
+plot_summary: true      # one per-pair figure, panels = plot_components (sym)
+max_figs: 200          # whole run: FTAN + summary PNGs in output_figs (0 = no cap)
 plot_components:
   - ZZ
   - TT
+  - GLR0
 plot_lags:
   - sym
 
@@ -98,7 +117,7 @@ slurm:
   partition: public-cpu,public-bigmem
   cpus_per_task: 2
   mem_per_cpu: 4G
-  time: "2-00:00:00"
+  time: "04:00:00"       # ~65 min per 100 pairs; must end before maintenance windows
   files_per_task: 100
   filelist: h5_filelist.txt
   conda_env: picking

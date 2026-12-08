@@ -20,7 +20,7 @@ import pycwt
 import scipy
 import scipy.signal
 from scipy import fft
-from scipy.interpolate import RegularGridInterpolator
+from scipy.interpolate import RegularGridInterpolator, interp1d
 from scipy.signal import hilbert
 from findpeaks import findpeaks
 
@@ -60,7 +60,7 @@ def get_disp_image(ccf, dist, dt, Tmin=0.1, dT=0.1, vmin=0.2, vmax=5.0,
     vel : 1-D array
         Group-velocity axis (km/s).
     coi : 1-D array
-        Cone of influence (period at each time sample, s).
+        Cone of influence (period, s) at each velocity of ``vel``.
     """
     ccf = np.asarray(ccf, dtype=float).copy()
     npts = len(ccf)
@@ -141,62 +141,50 @@ def get_disp_image(ccf, dist, dt, Tmin=0.1, dT=0.1, vmin=0.2, vmax=5.0,
         if row_max > 0:
             amp[ii] /= row_max
 
-    # COI: at each time sample, the period below which edge effects matter
-    # Convert to seconds (COI from pycwt is in period units)
-    coi_period = coi_raw  # pycwt returns COI as period in seconds
+    # COI (period, s, from pycwt) read on the velocity grid, as the legacy phase code:
+    # each CWT time sample t has velocity dist/t
+    coi = interp1d(vel_from_time, coi_raw, fill_value='extrapolate',
+                   assume_sorted=False)(vel)
 
-    return amp, per, vel, coi_period
+    return amp, per, vel, coi
 
 
 # ── Cone of influence filtering ──────────────────────────────────────────────
 
-def remove_coi(pick_per, pick_gv, pick_score, vel, coi, dist, dt):
-    """
-    Remove picks affected by CWT edge effects (cone of influence).
+def remove_coi(pick_per, pick_gv, pick_score, vel, coi):
+    """Remove picks inside the cone of influence, and all longer periods.
 
-    A pick at period T and group velocity U arrives at time t = dist/U.
-    If T > COI(t), the pick is inside the cone of influence and is dropped.
+    Port of the legacy ``remove_coi``: a pick at (T, U) is inside the cone
+    if T > COI at the grid velocity nearest U. Once any pick is removed,
+    every pick at a period longer than the shortest removed one is removed
+    too: the curve stops at the first period that enters the cone.
 
     Parameters
     ----------
     pick_per, pick_gv, pick_score : 1-D arrays
-        Picked periods, velocities, scores.
+        Picked periods (s), group velocities (km/s), scores.
     vel : 1-D array
-        Velocity axis (not used directly but kept for API consistency).
+        Velocity grid of ``coi`` (km/s).
     coi : 1-D array
-        Cone of influence: period (s) at each time sample.
-    dist : float
-        Inter-station distance (km).
-    dt : float
-        Sampling interval (s).
+        Cone of influence (period, s) at each velocity of ``vel``.
 
     Returns
     -------
     pick_per, pick_gv, pick_score : 1-D arrays
         Filtered picks.
     """
-    if len(pick_per) == 0 or len(coi) == 0:
-        return pick_per, pick_gv, pick_score
-
-    keep = []
-    for i in range(len(pick_per)):
-        T = pick_per[i]
-        U = pick_gv[i]
-        if U <= 0:
-            continue
-        t_arrival = dist / U
-        # Sample index in the COI array (COI starts at t=dt, sample 1)
-        isamp = int(t_arrival / dt) - 1
-        isamp = np.clip(isamp, 0, len(coi) - 1)
-        # Keep if the period is shorter than the COI at that time
-        if T <= coi[isamp]:
-            keep.append(i)
-
-    if not keep:
-        return np.array([]), np.array([]), np.array([])
-
-    keep = np.array(keep)
-    return pick_per[keep], pick_gv[keep], pick_score[keep]
+    pick_per = np.asarray(pick_per)
+    pick_gv = np.asarray(pick_gv)
+    pick_score = np.asarray(pick_score)
+    bad = [i for i in range(len(pick_gv))
+           if pick_per[i] > coi[np.argmin(np.abs(vel - pick_gv[i]))]]
+    per_f, gv_f, sc_f = (np.delete(x, bad)
+                         for x in (pick_per, pick_gv, pick_score))
+    if bad:
+        t_bad = min(pick_per[i] for i in bad)
+        bad2 = np.argwhere(per_f > t_bad).flatten()
+        per_f, gv_f, sc_f = (np.delete(x, bad2) for x in (per_f, gv_f, sc_f))
+    return per_f, gv_f, sc_f
 
 
 # ── Argmax ridge picker ─────────────────────────────────────────────────────
@@ -284,11 +272,17 @@ def extract_dispersion(amp, per, vel, dist, vmax=5.0, maxgap=20,
     pick_gv = gv[good]
     pick_score = score[good]
 
-    # Remove isolated outliers
+    # Remove isolated spikes: more than maxgap velocity steps from the mean
+    # of both neighbours, tested only where the neighbours are adjacent
+    # periods (legacy fix of the noisepy test, which reduced to
+    # gv[i] > gv[i+1]).
+    dvel = vel[1] - vel[0]
     keep = list(range(len(pick_per)))
     for ii in range(2, len(pick_per) - 1):
-        expected = pick_gv[ii - 1] + (pick_gv[ii + 1] - pick_gv[ii - 1])
-        if pick_gv[ii] > expected:
+        if (good[ii + 1] - good[ii - 1]) != 2:
+            continue
+        mid = 0.5 * (pick_gv[ii - 1] + pick_gv[ii + 1])
+        if np.abs(pick_gv[ii] - mid) > maxgap * dvel:
             keep.remove(ii)
 
     return pick_per[keep], pick_gv[keep], pick_score[keep]

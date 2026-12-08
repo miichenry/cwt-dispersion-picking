@@ -356,13 +356,47 @@ def group_from_phase(T, c):
 
 # ── Hankel finite-distance correction ───────────────────────────────────────
 
+def phase_from_group(T, U, c_anchor):
+    """
+    Phase velocity c(T) from a group-velocity curve U(T) by integrating
+    the group slowness (inverse of :func:`group_from_phase`):
+        k(omega) = k(omega0) + integral_{omega0}^{omega} d(omega') / U
+    anchored at the longest period, where c = c_anchor (k0 = omega0/c_anchor).
+
+    An anchor error shifts k by a constant at every period, which is
+    exactly how a 2*pi cycle error looks (2*pi/r in k), so as a cycle
+    reference the curve is valid for paths r < pi / |dk0|.
+
+    Parameters
+    ----------
+    T, U : array
+        Periods (s) and group velocity (km/s); NaNs are dropped.
+    c_anchor : float
+        Phase velocity (km/s) assumed at the longest period.
+
+    Returns
+    -------
+    T_out, c_out : arrays sorted by increasing period.
+    """
+    T, U = np.asarray(T, dtype=float), np.asarray(U, dtype=float)
+    g = np.isfinite(T) & np.isfinite(U) & (T > 0) & (U > 0)
+    T, U = T[g], U[g]
+    o = np.argsort(T)[::-1]                # longest period first
+    T, U = T[o], U[o]
+    w = 2.0 * np.pi / T                    # increasing omega
+    k = w[0] / c_anchor + np.concatenate(
+        [[0.0], np.cumsum(0.5 * (1.0 / U[1:] + 1.0 / U[:-1]) * np.diff(w))])
+    c = w / k
+    return T[::-1], c[::-1]
+
+
 def hankel_correction(c, T, dist, n_iter=4):
     """
     Correct the far-field pi/4 approximation for finite kr.
 
     The exact H_0^(2)(kr) has a slightly different phase than the
     far-field form sqrt(2/(pi*kr)) * exp(-i(kr - pi/4)). This correction
-    is about +0.26% at 1.1 wavelengths and falls as (d/lambda)^-2.
+    lowers c by about 0.26% at 1.1 wavelengths and falls as (d/lambda)^-2.
 
     Uses fixed-point iteration: kr <- kr_est - dphi(kr).
 
@@ -473,7 +507,7 @@ def phase_for_picks(d, pick_per, pick_gv, dist, c_ref,
 
 # ── Reference curve builder ─────────────────────────────────────────────────
 
-def build_reference_curve(phase_files, min_pairs=3):
+def build_reference_curve(phase_files, min_pairs=3, components=None):
     """
     Build a median reference phase-velocity curve from per-pair results.
 
@@ -483,6 +517,11 @@ def build_reference_curve(phase_files, min_pairs=3):
         Paths to CSV files with columns: period, phase_velocity.
     min_pairs : int
         Minimum number of pairs at a period to include it.
+    components : iterable or None
+        Keep only rows whose 'component' is listed (step0 passes
+        PHASE_COMPONENTS, e.g. ['GLR0'], so Love TT cannot bias the
+        Rayleigh reference). None keeps all rows (also when the CSV has no
+        component column).
 
     Returns
     -------
@@ -497,6 +536,10 @@ def build_reference_curve(phase_files, min_pairs=3):
         try:
             df = pd.read_csv(f)
             ok = np.isfinite(df['phase_velocity']) & (df['phase_velocity'] > 0)
+            if 'phase_ok' in df.columns:
+                ok &= df['phase_ok'].astype(bool)
+            if components is not None and 'component' in df.columns:
+                ok &= df['component'].isin(list(components))
             all_T.extend(df.loc[ok, 'period'].values)
             all_c.extend(df.loc[ok, 'phase_velocity'].values)
         except Exception:
