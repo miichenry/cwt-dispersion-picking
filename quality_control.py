@@ -7,7 +7,6 @@ phase-jump, and phase-ridge gates. Also provides export aggregation
 (one median value per CWT period).
 """
 
-import warnings
 import numpy as np
 
 
@@ -38,7 +37,8 @@ def quality_control(p, dist,
     qc_vbounds : tuple (lo, hi)
         Velocity bounds (km/s).
     farfield : tuple (min_wl, max_wl)
-        Distance/wavelength range for group picks.
+        Distance/wavelength range for group picks (per-pick test
+        dist/(T*U_pick), always applied; killer 'farfield').
     band_edge_rungs : int
         Number of CWT rungs from Tmax to reject.
     vave : float
@@ -49,7 +49,6 @@ def quality_control(p, dist,
         Drop phase pieces on wrong 2pi crest (False = off).
     packet_periods : float
         Arrival-time jump (in periods) that separates packets.
-
     Returns
     -------
     p : dict
@@ -87,7 +86,8 @@ def quality_control(p, dist,
         gate('vbounds', ~((U >= lo) & (U <= hi)), ('group',))
         gate('vbounds', ~((c >= lo) & (c <= hi)), ('phase',))
 
-        # Far-field (group only): distance/wavelength in [farfield[0], farfield[1]]
+        # Far-field per pick (group only): distance/wavelength in
+        # [farfield[0], farfield[1]] with each pick's own U
         gate('farfield',
              ~(r >= farfield[0]) | (r > farfield[1]),
              ('group',))
@@ -96,10 +96,10 @@ def quality_control(p, dist,
         if 'T_scale' in p:
             T_scale = np.asarray(p['T_scale'], dtype=float)
             rung = 2.0 ** (1.0 / 12.0)  # CWT scale ratio
-            Tmax_pair = dist / vave
+            T_band = dist / vave  # longest period that fits in the trace
             gate('band_edge',
                  np.isfinite(T_scale) &
-                 (T_scale * rung ** band_edge_rungs > Tmax_pair))
+                 (T_scale * rung ** band_edge_rungs > T_band))
 
         # Phase must be faster than group
         gate('phase_phys', ~(c > U), ('phase',))
@@ -206,73 +206,117 @@ def _ridge_keep(T, U, c, dist, n_periods):
     return np.isin(seg, list(keep))
 
 
-# ── Export aggregation ───────────────────────────────────────────────────────
+# ── Export (ported from the legacy phase_dispersion.py) ────────────────────
 
-def aggregate_per_period(p, dist, max_std=0.2):
+def load_bounds(path):
+    """Read the rayleigh|fundamental entry of a k3 bounds JSON, or None."""
+    if not path:
+        return None
+    import json
+    with open(path) as fh:
+        return json.load(fh).get('bounds', {}).get('rayleigh|fundamental')
+
+
+def within_bounds(bounds, T, v):
+    """Keep-mask for a k3 bounds curve (held flat outside its periods)."""
+    keep = np.ones(len(T), dtype=bool)
+    if not bounds:
+        return keep
+    for key, cmp in (('lower', np.greater_equal), ('upper', np.less_equal)):
+        vv = sorted(bounds.get(key, []))
+        if not vv:
+            continue
+        a = np.asarray(vv, dtype=float)
+        edge = (np.full(len(T), a[0, 1]) if len(a) == 1 else
+                np.interp(T, a[:, 0], a[:, 1], left=a[0, 1], right=a[-1, 1]))
+        keep &= cmp(np.asarray(v, dtype=float), edge)
+    return keep
+
+
+def _aggregate(T, v, max_std):
+    """Median per rounded CWT period; ok=False where std > max_std."""
+    Tr = np.round(T, 4)
+    per = np.unique(Tr)
+    med, std, cnt = (np.zeros(len(per)) for _ in range(3))
+    for k, t in enumerate(per):
+        x = v[Tr == t]
+        med[k], cnt[k] = np.median(x), len(x)
+        std[k] = np.std(x, ddof=1) if len(x) > 1 else 0.0
+    ok = ~((cnt >= 2) & (std > max_std))
+    return per, med, std, cnt.astype(int), ok
+
+
+def _curve(per, med, std, cnt, agree):
+    return {'period': per, 'velocity': med, 'std': std, 'count': cnt,
+            'dropped_by': np.where(agree, '', 'branch_disagreement'
+                                   ).astype(object)}
+
+
+def _in_band(period, band):
+    if band is None:
+        return np.zeros(len(period), dtype=int)
+    return ((period >= band[0] - 0.005) &
+            (period <= band[1] + 0.005)).astype(int)
+
+
+def export_curves(p, dist, phase_vbounds=(0.2, 4.5),
+                  group_vbounds=(0.2, 3.6), max_std=0.2,
+                  phase_ff_min=None, band_phase=None, band_group=None,
+                  phase_bounds=None, group_bounds=None, hankel=True):
     """
-    Export one value per CWT period (median of surviving picks).
+    Per-period phase and group curves (legacy production export).
 
-    Parameters
-    ----------
-    p : dict
-        Pick table after quality_control() has been applied.
-    dist : float
-        Inter-station distance (km).
-    max_std : float
-        Flag periods where std > max_std as disagreement.
+    Phase: QC-passed picks, Hankel-corrected per pick, export velocity
+    bounds, median per CWT period, then the phase_ff_min gate (phase
+    wavelengths dist/(c T)) and the k3 phase bounds on the medians.
+    Group: QC-passed picks (argmax + topology), export velocity bounds,
+    median per CWT period, k3 group bounds on the medians.
 
-    Returns
-    -------
-    group : dict
-        Keys: T_scale, group_velocity, group_std, group_count, flagged.
-    phase : dict
-        Keys: T_scale, phase_velocity, phase_std, phase_count, flagged.
+    Returns (phase, group) dicts of arrays: period, velocity, std, count,
+    dropped_by ('' = kept), in_arm_band. Picks removed before the median
+    are appended as rows of their own with their reason.
     """
-    T_scale = np.asarray(p.get('T_scale', []), dtype=float)
-    U = np.asarray(p['group_velocity'], dtype=float)
-    c = np.asarray(p['phase_velocity'], dtype=float)
-    g_ok = np.asarray(p['group_ok'])
-    p_ok = np.asarray(p['phase_ok'])
+    from phase_velocity import hankel_correction
 
-    group = _agg(T_scale, U, g_ok, max_std)
-    phase = _agg(T_scale, c, p_ok, max_std)
+    T_all = np.asarray(p['T_scale'], dtype=float)
 
-    return group, phase
+    # ---- phase ----
+    ok = np.asarray(p['phase_ok'], dtype=bool)
+    T = T_all[ok]
+    c = np.asarray(p['phase_velocity'], dtype=float)[ok]
+    if hankel and len(c):
+        c = hankel_correction(c, T, dist)
+    lo, hi = phase_vbounds
+    keep = (c >= lo) & (c <= hi)
+    ph = _curve(*_aggregate(T[keep], c[keep], max_std))
+    if phase_ff_min:
+        with np.errstate(divide='ignore', invalid='ignore'):
+            bad = (ph['dropped_by'] == '') & ~(
+                dist / (ph['velocity'] * ph['period']) >= phase_ff_min)
+        ph['dropped_by'][bad] = 'phase_ff%.1f' % phase_ff_min
+    if phase_bounds:
+        bad = (ph['dropped_by'] == '') & ~within_bounds(
+            phase_bounds, ph['period'], ph['velocity'])
+        ph['dropped_by'][bad] = 'k3_bound'
+    for t, v in zip(T[~keep], c[~keep]):
+        for k, x in (('period', t), ('velocity', v), ('std', 0.0),
+                     ('count', 1), ('dropped_by', 'export_vbounds')):
+            ph[k] = np.append(ph[k], x)
 
+    # ---- group ----
+    okg = np.asarray(p['group_ok'], dtype=bool)
+    Tg = T_all[okg]
+    U = np.asarray(p['group_velocity'], dtype=float)[okg]
+    fin = np.isfinite(Tg)
+    Tg, U = Tg[fin], U[fin]
+    lo, hi = group_vbounds
+    inb = (U >= lo) & (U <= hi)
+    gr = _curve(*_aggregate(Tg[inb], U[inb], max_std))
+    if group_bounds:
+        bad = (gr['dropped_by'] == '') & ~within_bounds(
+            group_bounds, gr['period'], gr['velocity'])
+        gr['dropped_by'][bad] = 'k3_bound'
 
-def _agg(T_scale, values, ok_mask, max_std):
-    """Aggregate values to one median per unique CWT period."""
-    idx = np.where(ok_mask & np.isfinite(T_scale) & np.isfinite(values))[0]
-    if len(idx) == 0:
-        return {'T_scale': np.array([]), 'velocity': np.array([]),
-                'std': np.array([]), 'count': np.array([]),
-                'flagged': np.array([], dtype=bool)}
-
-    # Round periods to 4 decimals for grouping
-    T_rounded = np.round(T_scale[idx], 4)
-    unique_T = np.unique(T_rounded)
-
-    out_T = []
-    out_v = []
-    out_std = []
-    out_count = []
-    out_flag = []
-
-    for t in unique_T:
-        mask = T_rounded == t
-        vals = values[idx[mask]]
-        med = np.median(vals)
-        std = np.std(vals)
-        out_T.append(t)
-        out_v.append(med)
-        out_std.append(std)
-        out_count.append(len(vals))
-        out_flag.append(std > max_std)
-
-    return {
-        'T_scale': np.array(out_T),
-        'velocity': np.array(out_v),
-        'std': np.array(out_std),
-        'count': np.array(out_count),
-        'flagged': np.array(out_flag),
-    }
+    ph['in_arm_band'] = _in_band(ph['period'], band_phase)
+    gr['in_arm_band'] = _in_band(gr['period'], band_group)
+    return ph, gr
