@@ -197,7 +197,6 @@ create_filelist.sh         reads YAML; dry run by default, --submit to submit.
 run_picking.slurm          args CONFIG FILELIST FILES_PER_TASK CONDA_ENV.
 run_post_plots.slurm       step1 -> step3 -> step4 (set -e).
 refs/                      reference curves (section 6).
-test_workflow.py           22 tests, all pass.
 README.md                  updated for all of the above.
 .gitignore                 added.
 
@@ -359,6 +358,4 @@ step4 cycle-skip check (fraction of picks closer to an N = +-1 branch):
   Rebuild reference:
     python step0_phase_pass2.py --config configs/geonat.yaml
     python step0_phase_pass2.py --config configs/geonat.yaml --from-group
-  Tests (local):
-    python test_workflow.py
 ================================================================================
