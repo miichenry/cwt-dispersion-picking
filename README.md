@@ -51,7 +51,7 @@ Full QC pipeline applied sequentially:
 | **Phase jump** | Optional: remove short-period side where c rises > threshold | Phase |
 | **Phase ridge** | Optional: drop pieces on wrong 2pi crest | Phase |
 
-The far-field test is per pick, as in the old NANT code: each group pick is tested with its own measured U. Phase picks get their far-field cut at export, `export_phase_ff_min` = 1.5 phase wavelengths, d/(c·T) >= 1.5 with the measured c.
+The far-field test is per pick, as in the legacy phase code: each group pick is tested with its own measured U. Phase picks get their far-field cut at export, `export_phase_ff_min` = 1.5 phase wavelengths, d/(c·T) >= 1.5 with the measured c.
 
 There is no per-pair period window: the reference curve only chooses the 2π branch of the phase.
 
@@ -84,6 +84,7 @@ Each station pair produces, for the components in `plot_components` (ZZ, TT, GLR
 | `step3_post_plots.py` | Density histograms, ray-path maps, overlaid curves, group + phase median envelopes |
 | `step4_phase_check.py` | Cycle-skip check: phase velocity vs distance with the N=±1, ±2 branches |
 | `step5_mad_filter.py` | Median ± MAD filter across pairs per period of the QC-passed picks and exported curves; writes filtered copies of both merged tables and the step3 figures from them to `merged/mad2-2/` |
+| `count_picks_per_period.py` | Picks per period (all, QC-passed, after MAD) for one component and lag, binned by CWT scale period (`T_scale`, default) or the 0.1 s nominal grid |
 | `refs/` | Reference phase-velocity curves |
 | `create_filelist.sh` | Write the H5 file list from the YAML and print/submit the sbatch command (`slurm:` block) |
 | `run_picking.slurm` | SLURM array job script |

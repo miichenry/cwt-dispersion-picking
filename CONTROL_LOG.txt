@@ -28,7 +28,7 @@ Code
   mibam copy ........ /home/users/h/henrymi/cwt-dispersion-picking
                       DEPLOYED_COMMIT file there = last synced commit
   Sources ported .... legacy phase code folder (LEGACY_DIR)
-  Old HPC workflow .. /home/users/h/henrymi/NANT_codes/picking
+  Old HPC workflow .. legacy phase code picking folder on mibam
 
 Data (mibam)
   H5 stacks ......... /srv/beegfs/scratch/users/h/henrymi/project/GEONAT/data/STACK/phase_only_rma_allstack
