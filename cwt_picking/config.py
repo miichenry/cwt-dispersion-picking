@@ -3,7 +3,7 @@ Configuration for the CWT-based group- and phase-velocity dispersion
 picking workflow.
 
 Usage:
-    import config as cfg
+    from cwt_picking import config as cfg
     cfg.load_yaml('configs/geonat.yaml')   # override defaults from YAML
 
 All parameters have sensible defaults (GSE project). Call load_yaml()

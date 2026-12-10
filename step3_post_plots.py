@@ -39,7 +39,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.ticker import AutoMinorLocator
 
-import config as cfg
+from cwt_picking import config as cfg
 from step1_merge_picks import merged_paths, read_merged
 from step4_phase_check import read_phase_ref
 

@@ -33,7 +33,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-import config as cfg
+from cwt_picking import config as cfg
 from step1_merge_picks import merged_paths, read_merged
 
 

@@ -39,7 +39,7 @@ import os
 import sys
 import time
 
-import config as cfg
+from cwt_picking import config as cfg
 from step1_merge_picks import (merged_paths, read_merged,
                                PHASE_QC_MERGED_NAME, EXPORT_MERGED_NAME)
 import step3_post_plots

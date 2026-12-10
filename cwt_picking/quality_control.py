@@ -276,7 +276,7 @@ def export_curves(p, dist, phase_vbounds=(0.2, 4.5),
     dropped_by ('' = kept), in_arm_band. Picks removed before the median
     are appended as rows of their own with their reason.
     """
-    from phase_velocity import hankel_correction
+    from .phase_velocity import hankel_correction
 
     T_all = np.asarray(p['T_scale'], dtype=float)
 

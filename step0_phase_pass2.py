@@ -22,8 +22,8 @@ import argparse
 import numpy as np
 import pandas as pd
 
-import config as cfg
-from phase_velocity import build_reference_curve, phase_from_group
+from cwt_picking import config as cfg
+from cwt_picking.phase_velocity import build_reference_curve, phase_from_group
 
 
 def main():

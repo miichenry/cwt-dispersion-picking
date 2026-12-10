@@ -34,7 +34,7 @@ import time
 
 import pandas as pd
 
-import config as cfg
+from cwt_picking import config as cfg
 
 
 EXPORT_MERGED_NAME = 'CWT_export_merged.csv'

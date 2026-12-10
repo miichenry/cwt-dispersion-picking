@@ -7,8 +7,8 @@
 # command. Nothing is submitted unless --submit is given.
 #
 # Usage:
-#   bash create_filelist.sh configs/geonat.yaml            # dry run: write list, print sbatch command
-#   bash create_filelist.sh configs/geonat.yaml --submit   # write list and submit
+#   bash slurm/create_filelist.sh configs/geonat.yaml            # dry run: write list, print sbatch command
+#   bash slurm/create_filelist.sh configs/geonat.yaml --submit   # write list and submit
 #
 # Requires `python3` with pyyaml on PATH (e.g. after `source activate picking`).
 
@@ -45,7 +45,7 @@ if [ ! -f "$CONFIG" ]; then
 fi
 
 # Repo directory: jobs are submitted from here so SLURM_SUBMIT_DIR == code dir.
-CODEDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CODEDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="$(cd "$(dirname "$CONFIG")" && pwd)/$(basename "$CONFIG")"
 
 # ── Read YAML (python 3.7 + pyyaml only) ─────────────────────────────────────
@@ -135,7 +135,7 @@ CMD=(sbatch --job-name="$JOB_NAME" --array="0-$((NTASKS - 1))")
 [ -n "$TIME_LIMIT" ]    && CMD+=(--time="$TIME_LIMIT")
 [ -n "$CPUS_PER_TASK" ] && CMD+=(--cpus-per-task="$CPUS_PER_TASK")
 [ -n "$MEM_PER_CPU" ]   && CMD+=(--mem-per-cpu="$MEM_PER_CPU")
-CMD+=(run_picking.slurm "$CONFIG" "$FILELIST" "$FILES_PER_TASK" "$CONDA_ENV")
+CMD+=(slurm/run_picking.slurm "$CONFIG" "$FILELIST" "$FILES_PER_TASK" "$CONDA_ENV")
 
 echo ""
 echo "cd $(printf '%q' "$CODEDIR") && $(printf '%q ' "${CMD[@]}")"

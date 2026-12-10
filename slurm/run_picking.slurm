@@ -15,11 +15,11 @@
 
 # ── Configuration ──────────────────────────────────────────────────────────────
 # Recommended: submit through the wrapper, which reads the YAML:
-#   bash create_filelist.sh configs/geonat.yaml --submit
+#   bash slurm/create_filelist.sh configs/geonat.yaml --submit
 #
 # Manual submission (run from the repo dir; outslurm/ must already exist and the
 # file list must have been written; --array above must match the list length):
-#   sbatch run_picking.slurm CONFIG [FILELIST] [FILES_PER_TASK] [CONDA_ENV]
+#   sbatch slurm/run_picking.slurm CONFIG [FILELIST] [FILES_PER_TASK] [CONDA_ENV]
 CONFIG="${1:-}"
 CODEDIR="${SLURM_SUBMIT_DIR:-$(pwd)}"
 FILELIST="${2:-${CODEDIR}/h5_filelist.txt}"

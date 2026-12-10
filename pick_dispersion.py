@@ -28,11 +28,11 @@ import pandas as pd
 import matplotlib
 matplotlib.use('Agg')
 
-import config as cfg
-import cwt_dispersion as cwt
-from phase_velocity import compute_cwt, phase_for_picks
-from quality_control import quality_control, export_curves, load_bounds
-from plotting import plot_ftan_diagnostic, plot_pair_summary
+from cwt_picking import config as cfg
+from cwt_picking import cwt_dispersion as cwt
+from cwt_picking.phase_velocity import compute_cwt, phase_for_picks
+from cwt_picking.quality_control import quality_control, export_curves, load_bounds
+from cwt_picking.plotting import plot_ftan_diagnostic, plot_pair_summary
 
 
 def read_h5(sfile, stack_types, components):

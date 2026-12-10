@@ -17,7 +17,7 @@ import os
 
 import pandas as pd
 
-import config as cfg
+from cwt_picking import config as cfg
 from step1_merge_picks import PHASE_QC_MERGED_NAME, read_merged
 
 
