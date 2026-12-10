@@ -85,7 +85,6 @@ Each station pair produces, for the components in `plot_components` (ZZ, TT, GLR
 | `step4_phase_check.py` | Cycle-skip check: phase velocity vs distance with the N=±1, ±2 branches |
 | `step5_mad_filter.py` | Median ± MAD filter across pairs per period of the QC-passed picks and exported curves; writes filtered copies of both merged tables and the step3 figures from them to `merged/mad2-2/` |
 | `refs/` | Reference phase-velocity curves |
-| `docs/workflow_comparison/` | Old NANT vs. new workflow write-up and its figures |
 | `create_filelist.sh` | Write the H5 file list from the YAML and print/submit the sbatch command (`slurm:` block) |
 | `run_picking.slurm` | SLURM array job script |
 | `run_post_plots.slurm` | step1 → step3 → step4 |
